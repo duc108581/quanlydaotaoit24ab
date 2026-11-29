@@ -116,6 +116,29 @@ describe('PortalService registration rules', () => {
     expect(query.mock.calls[2][0]).toContain('is_active_registration = 0');
   });
 
+  it('records reviewer data when an admin confirms a registration', async () => {
+    const admin = {
+      id: 'admin-id',
+      username: 'admin',
+      fullName: 'Administrator',
+      roles: ['ADMIN'],
+    };
+    const { service, query } = createService([
+      [{ userId: 'student-user-id', status: 'REGISTERED' }],
+      [],
+      [],
+    ]);
+
+    await service.updateRegistrationStatus(
+      'registration-id',
+      'CONFIRMED',
+      admin.id,
+    );
+
+    expect(query.mock.calls[1][0]).toContain('reviewed_by = @reviewerId');
+    expect(query.mock.calls[1][0]).toContain('reviewed_at = SYSUTCDATETIME()');
+  });
+
   it('validates registration and review DTOs', async () => {
     const invalidRegistration = Object.assign(new CreateRegistrationDto(), {
       courseSectionId: 'not-a-uuid',

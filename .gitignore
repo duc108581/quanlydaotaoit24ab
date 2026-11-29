@@ -24,4 +24,4 @@ Thumbs.db
 node_modules/
 dist/
 coverage/
-*.tsbuildinfo
+*.tsbuildinfopackage-lock.json

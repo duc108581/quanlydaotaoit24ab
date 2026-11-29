@@ -232,6 +232,7 @@ export class PortalService {
   async updateRegistrationStatus(
     id: string,
     status: 'CONFIRMED' | 'CANCELLED' | 'REJECTED',
+    reviewerId: string,
   ) {
     return this.database.withTransaction(async (transaction) => {
       const rows = await this.database.query<{
@@ -260,9 +261,12 @@ export class PortalService {
         `UPDATE course_registrations
          SET status = @status,
              is_active_registration = CASE WHEN @status = 'CONFIRMED' THEN 1 ELSE 0 END,
-             updated_at = SYSUTCDATETIME()
+             reviewed_by = @reviewerId,
+             reviewed_at = SYSUTCDATETIME(),
+             updated_at = SYSUTCDATETIME(),
+             updated_by = @reviewerId
          WHERE id = @id`,
-        { id, status },
+        { id, status, reviewerId },
         transaction,
       );
       await this.addNotification(
@@ -340,6 +344,8 @@ export class PortalService {
       WHERE cs.deleted_at IS NULL
         AND COALESCE(cs.is_active, 1) = 1
         AND LOWER(COALESCE(cs.status, '')) = 'open'
+        AND (cs.registration_start IS NULL OR cs.registration_start <= GETDATE())
+        AND (cs.registration_end IS NULL OR cs.registration_end >= GETDATE())
     `);
   }
 

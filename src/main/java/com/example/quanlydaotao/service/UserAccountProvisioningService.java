@@ -87,9 +87,9 @@ public class UserAccountProvisioningService {
                 Timestamp.from(Instant.now()));
         for (UUID roleId : roleIds) {
             jdbcTemplate.update("""
-                    INSERT INTO user_roles (id, user_id, role_id)
-                    VALUES (?, ?, ?)
-                    """, UUID.randomUUID(), userId, roleId);
+                    INSERT INTO user_roles (id, user_id, role_id, granted_at)
+                    VALUES (?, ?, ?, ?)
+                    """, UUID.randomUUID(), userId, roleId, Timestamp.from(Instant.now()));
         }
         return userId;
     }

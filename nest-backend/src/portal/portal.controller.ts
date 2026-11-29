@@ -62,10 +62,11 @@ export class PortalController {
   @Patch('course-registrations/admin/:id/status')
   @Roles('ADMIN')
   updateRegistrationStatus(
+    @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateRegistrationStatusDto,
   ) {
-    return this.portal.updateRegistrationStatus(id, dto.status);
+    return this.portal.updateRegistrationStatus(id, dto.status, user.id);
   }
 
   @Get('notifications')

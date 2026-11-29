@@ -70,6 +70,7 @@ class AuthJwtApiTests {
                     id UUID PRIMARY KEY,
                     user_id UUID NOT NULL,
                     role_id UUID NOT NULL,
+                    granted_at TIMESTAMP,
                     revoked_at TIMESTAMP
                 )
                 """);
@@ -255,6 +256,36 @@ class AuthJwtApiTests {
     }
 
     @Test
+    void existingAccessTokenStopsWorkingAfterAccountOrRoleIsRevoked() throws Exception {
+        String username = "live-role-" + UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO users
+                    (id, username, password_hash, display_name, is_active, created_at)
+                VALUES (?, ?, 'test-password', 'Live Role', 1, CURRENT_TIMESTAMP)
+                """, userId, username);
+        assignRole(userId, "ADMIN");
+
+        HttpResponse<String> loginResponse = send("/api/auth/login", "POST", null, """
+                {"username":"%s","password":"test-password"}
+                """.formatted(username));
+        assertEquals(200, loginResponse.statusCode(), loginResponse.body());
+        String accessToken = objectMapper.readTree(loginResponse.body()).path("accessToken").asText();
+
+        jdbcTemplate.update("UPDATE user_roles SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ?", userId);
+        assertEquals(401, send("/api/auth/me", "GET", "Bearer " + accessToken, null).statusCode());
+
+        jdbcTemplate.update("""
+                INSERT INTO user_roles (id, user_id, role_id, granted_at)
+                SELECT ?, ?, id, CURRENT_TIMESTAMP
+                FROM roles
+                WHERE code = 'ADMIN'
+                """, UUID.randomUUID(), userId);
+        jdbcTemplate.update("UPDATE users SET is_active = 0 WHERE id = ?", userId);
+        assertEquals(401, send("/api/auth/me", "GET", "Bearer " + accessToken, null).statusCode());
+    }
+
+    @Test
     void loginRejectsAnIdentifierThatMatchesDifferentAccounts() throws Exception {
         String identifier = "shared-" + UUID.randomUUID();
         createLoginUser(identifier, null);
@@ -384,7 +415,7 @@ class AuthJwtApiTests {
     private void assignRole(UUID userId, String roleCode) {
         UUID roleId = jdbcTemplate.queryForObject("SELECT id FROM roles WHERE code = ?", UUID.class, roleCode);
         jdbcTemplate.update(
-                "INSERT INTO user_roles (id, user_id, role_id) VALUES (?, ?, ?)",
+                "INSERT INTO user_roles (id, user_id, role_id, granted_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
                 UUID.randomUUID(), userId, roleId);
     }
 

@@ -92,6 +92,7 @@ class AcademicManagementApiTests {
                     id UUID PRIMARY KEY,
                     user_id UUID NOT NULL,
                     role_id UUID NOT NULL,
+                    granted_at TIMESTAMP,
                     revoked_at TIMESTAMP
                 )
                 """);
@@ -667,7 +668,7 @@ class AcademicManagementApiTests {
                     VALUES (?, ?, 'test-hash', ?, 1, CURRENT_TIMESTAMP)
                     """, userId, "student-" + UUID.randomUUID(), displayName);
             jdbcTemplate.update(
-                    "INSERT INTO user_roles (id, user_id, role_id) VALUES (?, ?, ?)",
+                    "INSERT INTO user_roles (id, user_id, role_id, granted_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
                     UUID.randomUUID(), userId, studentRoleId);
             return userId.toString();
         });

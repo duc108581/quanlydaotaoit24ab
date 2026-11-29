@@ -119,19 +119,59 @@ public class JwtTokenService {
         try {
             Claims claims = Jwts.parser()
                     .verifyWith(signingKey)
+                    .requireIssuer("academic-portal")
                     .build()
                     .parseSignedClaims(authorization.substring(7))
                     .getPayload();
-            List<String> roles = readRoles(claims.get("roles"));
+            List<String> claimRoles = readRoles(claims.get("roles"));
+            String subject = claims.getSubject();
+            if (!StringUtils.hasText(subject) || claimRoles.isEmpty()) {
+                return null;
+            }
+
+            List<TokenAccount> accounts = jdbcTemplate.query("""
+                    SELECT id, username, display_name, is_active
+                    FROM users
+                    WHERE id = ?
+                    """, (rs, rowNum) -> new TokenAccount(
+                            rs.getString("id"),
+                            rs.getString("username"),
+                            rs.getString("display_name"),
+                            rs.getBoolean("is_active")), subject);
+            if (accounts.isEmpty()) {
+                return new AuthenticatedUser(
+                        subject,
+                        claims.get("username", String.class),
+                        claims.get("fullName", String.class),
+                        claimRoles,
+                        claims.get("studentCode", String.class));
+            }
+
+            TokenAccount account = accounts.get(0);
+            if (!account.isActive()) {
+                return null;
+            }
+            List<String> roles = loadRoles(account.id());
             if (roles.isEmpty()) {
                 return null;
             }
+            String profileCode = jdbcTemplate.query("""
+                    SELECT COALESCE(
+                        (SELECT MIN(student.code)
+                         FROM students student
+                         WHERE student.user_id = ?),
+                        (SELECT MIN(employee.employee_code)
+                         FROM employees employee
+                         WHERE employee.user_id = ?)
+                    ) AS profile_code
+                    """, rs -> rs.next() ? rs.getString("profile_code") : null,
+                    account.id(), account.id());
             return new AuthenticatedUser(
-                    claims.getSubject(),
-                    claims.get("username", String.class),
-                    claims.get("fullName", String.class),
+                    account.id(),
+                    account.username(),
+                    account.displayName() == null ? account.username() : account.displayName(),
                     roles,
-                    claims.get("studentCode", String.class));
+                    profileCode);
         } catch (JwtException | IllegalArgumentException e) {
             return null;
         }
@@ -230,5 +270,8 @@ public class JwtTokenService {
     }
 
     private record RefreshUser(String id, String username, String displayName, String profileCode) {
+    }
+
+    private record TokenAccount(String id, String username, String displayName, boolean isActive) {
     }
 }

@@ -8,6 +8,7 @@ const state = {
     user: null
 };
 let refreshInProgress;
+let navigationVersion = 0;
 
 const adminMenu = [
     { id: 'dashboard', label: 'Dashboard', icon: 'bi-grid-1x2-fill' },
@@ -133,6 +134,8 @@ loginForm.addEventListener('submit', async (event) => {
     loginStatus.textContent = 'Đang đăng nhập...';
     const payload = Object.fromEntries(new FormData(loginForm));
     try {
+        if (!payload.username?.trim()) throw new Error('Vui lòng nhập tên đăng nhập.');
+        if (!payload.password) throw new Error('Vui lòng nhập mật khẩu.');
         const result = await nestRequest('/auth/login', { method: 'POST', body: JSON.stringify(payload) });
         saveTokens(result.accessToken, result.refreshToken);
         state.user = result.user;
@@ -270,6 +273,7 @@ async function navigate(pageId) {
         clearAuthenticatedState();
         return;
     }
+    const currentNavigation = ++navigationVersion;
     document.querySelectorAll('.menu-button').forEach((button) =>
         button.classList.toggle('active', button.dataset.page === pageId));
     const item = [...adminMenu, ...studentMenu].find((entry) => entry.id === pageId);
@@ -280,8 +284,8 @@ async function navigate(pageId) {
     if (pageId === 'student-dashboard') return renderStudentDashboard();
     if (pageId === 'students') return renderStudentManager();
     if (pageId === 'student-classes') return renderStudentClasses();
-    if (pageId === 'lecturers') return renderSimpleResource('/lecturers', 'lecturer');
-    if (pageId === 'academic-catalogs') return renderAcademicCatalogs();
+    if (pageId === 'lecturers') return renderSimpleResource('/lecturers', 'lecturer', currentNavigation);
+    if (pageId === 'academic-catalogs') return renderAcademicCatalogs('departments', currentNavigation);
     if (pageId === 'academic-years') return renderSimpleResource('/academic-years', 'academic-year');
     if (pageId === 'school-years') return renderSchoolYearPage();
     if (pageId === 'courses') return renderSimpleResource('/courses', 'course');
@@ -301,6 +305,8 @@ async function renderAdminDashboard() {
             ${metricCard('bi-person-badge', 'Giảng viên', 'lecturers', '—')}
             ${metricCard('bi-journal-text', 'Học phần', 'courses', '—')}
             ${metricCard('bi-building', 'Lớp học phần', 'course-sections', '—')}
+            ${metricCard('bi-card-checklist', 'Tổng đăng ký', 'registrations', '—')}
+            ${metricCard('bi-door-open', 'Lớp đang mở', 'open-registrations', '—')}
         </section>
         <section class="dashboard-grid">
             <article class="panel-card"><div class="panel-heading"><h2>Hoạt động hệ thống</h2></div>
@@ -334,6 +340,20 @@ async function renderAdminDashboard() {
             const element = portalContent.querySelector(`[data-metric="${metric[0]}"]`);
             if (element) element.textContent = '0';
         }
+    }
+    try {
+        const summary = await nestRequest('/reports/registrations');
+        portalContent.querySelector('[data-metric="registrations"]').textContent =
+            String(summary[0]?.totalRegistrations ?? 0);
+    } catch (error) {
+        portalContent.querySelector('[data-metric="registrations"]').textContent = '—';
+    }
+    try {
+        const capacity = await nestRequest('/reports/course-sections');
+        portalContent.querySelector('[data-metric="open-registrations"]').textContent =
+            String(capacity[0]?.openSections ?? 0);
+    } catch (error) {
+        portalContent.querySelector('[data-metric="open-registrations"]').textContent = '—';
     }
     portalContent.querySelectorAll('[data-navigate]').forEach((button) =>
         button.addEventListener('click', () => navigate(button.dataset.navigate)));
@@ -735,7 +755,7 @@ function showClassPageError(message) {
     }
 }
 
-async function renderSimpleResource(endpoint, kind) {
+async function renderSimpleResource(endpoint, kind, currentNavigation = navigationVersion) {
     const rows = await springRequest(endpoint).catch(() => []);
     let lookupDefinitions = {};
     let formSelects = {};
@@ -816,6 +836,7 @@ async function renderSimpleResource(endpoint, kind) {
             addLabel: 'Thêm lớp học phần'
         }
     }[kind];
+    if (currentNavigation !== navigationVersion) return;
     renderResourceShell({
         ...config,
         endpoint,
@@ -935,7 +956,7 @@ const academicCatalogDefinitions = {
     }
 };
 
-async function renderAcademicCatalogs(activeKey = 'departments') {
+async function renderAcademicCatalogs(activeKey = 'departments', currentNavigation = navigationVersion) {
     portalContent.innerHTML = '<section class="panel-card"><div class="empty-state"><strong>Đang tải danh mục đào tạo...</strong></div></section>';
     const entries = Object.entries(academicCatalogDefinitions);
     let data;
@@ -943,6 +964,7 @@ async function renderAcademicCatalogs(activeKey = 'departments') {
         const values = await Promise.all(entries.map(([, definition]) => springRequest(definition.endpoint)));
         data = Object.fromEntries(entries.map(([key], index) => [key, values[index]]));
     } catch (error) {
+        if (currentNavigation !== navigationVersion) return;
         portalContent.innerHTML = `
             <section class="page-heading"><div><h2>Danh mục đào tạo</h2><p>Không tải được dữ liệu từ Spring Boot.</p></div></section>
             <div class="catalog-error" role="alert">${escapeHtml(catalogErrorMessage(error))}</div>
@@ -950,6 +972,7 @@ async function renderAcademicCatalogs(activeKey = 'departments') {
         document.getElementById('catalogRetry').addEventListener('click', () => renderAcademicCatalogs(activeKey));
         return;
     }
+    if (currentNavigation !== navigationVersion) return;
     renderAcademicCatalogPage(data, activeKey);
 }
 
@@ -1448,11 +1471,17 @@ async function loadRegistrationTable() {
             </tbody></table></div>${filtered.length ? `<div class="table-footer"><span>${filtered.length} đăng ký</span></div>` : '<div class="empty-state"><i class="bi bi-inbox"></i><strong>Chưa có đăng ký</strong></div>'}`;
         document.querySelectorAll('[data-status-id]').forEach((button) =>
             button.addEventListener('click', async () => {
-                await nestRequest(`/course-registrations/admin/${encodeURIComponent(button.dataset.statusId)}/status`, {
-                    method: 'PATCH',
-                    body: JSON.stringify({ status: button.dataset.status })
-                }).catch((error) => alert(error.message));
-                await loadRegistrationTable();
+                button.disabled = true;
+                try {
+                    await nestRequest(`/course-registrations/admin/${encodeURIComponent(button.dataset.statusId)}/status`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ status: button.dataset.status })
+                    });
+                    await loadRegistrationTable();
+                } catch (error) {
+                    alert(error.message);
+                    button.disabled = false;
+                }
             }));
     };
     search.addEventListener('input', render);
@@ -1480,6 +1509,7 @@ function statusBadge(status) {
 async function renderReports() {
     portalContent.innerHTML = `
         <section class="page-heading"><div><h2>Thống kê đào tạo</h2><p>Báo cáo đăng ký theo học kỳ, học phần và sĩ số lớp.</p></div><button type="button" class="outline-button" id="reportRefresh"><i class="bi bi-arrow-clockwise"></i>Làm mới</button></section>
+        <p id="reportStatus" class="dialog-status" role="status"></p>
         <section class="metric-grid" id="reportMetrics"></section>
         <section class="panel-card resource-card"><div class="panel-heading"><h2>Đăng ký theo lớp học phần</h2></div><div id="reportTable"></div></section>`;
     await loadReports();
@@ -1487,11 +1517,25 @@ async function renderReports() {
 }
 
 async function loadReports() {
-    const [summary, capacity, sections] = await Promise.all([
-        nestRequest('/reports/registrations').catch(() => [{}]),
-        nestRequest('/reports/course-sections').catch(() => [{}]),
-        nestRequest('/reports/registrations-by-section').catch(() => [])
+    const reportStatus = document.getElementById('reportStatus');
+    if (reportStatus) reportStatus.textContent = 'Đang tải dữ liệu thống kê...';
+    const results = await Promise.allSettled([
+        nestRequest('/reports/registrations'),
+        nestRequest('/reports/course-sections'),
+        nestRequest('/reports/registrations-by-section')
     ]);
+    const errors = results.filter((result) => result.status === 'rejected');
+    if (errors.length) {
+        if (reportStatus) {
+            reportStatus.textContent = errors.map((result) =>
+                result.reason?.message || 'Không thể tải dữ liệu thống kê.').join(' ');
+        }
+    } else if (reportStatus) {
+        reportStatus.textContent = 'Dữ liệu thống kê đã được làm mới.';
+    }
+    const summary = results[0].status === 'fulfilled' ? results[0].value : [{}];
+    const capacity = results[1].status === 'fulfilled' ? results[1].value : [{}];
+    const sections = results[2].status === 'fulfilled' ? results[2].value : [];
     document.getElementById('reportMetrics').innerHTML = `
         ${metricCard('bi-person-vcard', 'Sinh viên đã đăng ký', 'report-students', summary[0]?.registeredStudents ?? 0)}
         ${metricCard('bi-card-checklist', 'Tổng lượt đăng ký', 'report-total', summary[0]?.totalRegistrations ?? 0)}

@@ -298,9 +298,10 @@ public class AuthController {
                 """, java.sql.Timestamp.from(java.time.Instant.now()), id);
         for (UUID roleId : roleIds) {
             jdbcTemplate.update("""
-                    INSERT INTO user_roles (id, user_id, role_id)
-                    VALUES (?, ?, ?)
-                    """, UUID.randomUUID(), id, roleId);
+                    INSERT INTO user_roles (id, user_id, role_id, granted_at)
+                    VALUES (?, ?, ?, ?)
+                    """, UUID.randomUUID(), id, roleId,
+                    java.sql.Timestamp.from(java.time.Instant.now()));
         }
         return ResponseEntity.ok(Map.of("message", "Đã cập nhật phân quyền tài khoản."));
     }
