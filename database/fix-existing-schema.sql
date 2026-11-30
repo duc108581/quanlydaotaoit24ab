@@ -248,6 +248,46 @@ BEGIN TRY
             ADD CONSTRAINT FK_student_course_sections_course_section
             FOREIGN KEY (course_section_id) REFERENCES dbo.course_sections(id);
 
+    UPDATE dbo.course_sections
+    SET status =
+        CASE UPPER(LTRIM(RTRIM(COALESCE(status, ''))))
+            WHEN 'OPEN' THEN 'OPEN'
+            WHEN 'ACTIVE' THEN 'OPEN'
+            WHEN 'ENROLLING' THEN 'OPEN'
+            WHEN 'CLOSED' THEN 'CLOSED'
+            WHEN 'COMPLETED' THEN 'COMPLETED'
+            WHEN 'DONE' THEN 'COMPLETED'
+            WHEN 'FINISHED' THEN 'COMPLETED'
+            WHEN 'CANCELLED' THEN 'CANCELLED'
+            WHEN 'CANCELED' THEN 'CANCELLED'
+            ELSE 'DRAFT'
+        END
+    WHERE status IS NULL
+       OR UPPER(LTRIM(RTRIM(status))) NOT IN ('DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED');
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.default_constraints
+        WHERE parent_object_id = OBJECT_ID(N'dbo.course_sections')
+          AND name = N'DF_course_sections_status'
+    )
+    BEGIN
+        ALTER TABLE dbo.course_sections
+            ADD CONSTRAINT DF_course_sections_status DEFAULT (N'DRAFT') FOR status;
+    END;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.check_constraints
+        WHERE parent_object_id = OBJECT_ID(N'dbo.course_sections')
+          AND name = N'CK_course_sections_status'
+    )
+    BEGIN
+        ALTER TABLE dbo.course_sections WITH CHECK
+            ADD CONSTRAINT CK_course_sections_status
+            CHECK (status IN (N'DRAFT', N'OPEN', N'CLOSED', N'COMPLETED', N'CANCELLED'));
+    END;
+
     COMMIT TRANSACTION;
 END TRY
 BEGIN CATCH

@@ -9,6 +9,7 @@ const state = {
 };
 let refreshInProgress;
 let navigationVersion = 0;
+const API_REQUEST_TIMEOUT_MS = 15000;
 
 const adminMenu = [
     { id: 'dashboard', label: 'Dashboard', icon: 'bi-grid-1x2-fill' },
@@ -70,12 +71,11 @@ async function refreshAccessToken() {
     if (!state.refreshToken) return false;
     if (!refreshInProgress) {
         refreshInProgress = (async () => {
-            const response = await fetch(`${springApi}/auth/refresh`, {
+            const { response, payload } = await fetchWithTimeout(`${springApi}/auth/refresh`, {
                 method: 'POST',
                 headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
                 body: JSON.stringify({ refreshToken: state.refreshToken })
             });
-            const payload = await response.json().catch(() => null);
             if (!response.ok) {
                 clearAuthenticatedState();
                 return false;
@@ -91,12 +91,43 @@ async function refreshAccessToken() {
     }
 }
 
+async function fetchWithTimeout(url, options) {
+    const controller = new AbortController();
+    let timeout;
+    const request = (async () => {
+        const response = await fetch(url, { ...options, signal: controller.signal });
+        const body = response.status === 204 ? '' : await response.text();
+        let payload = null;
+        if (body.trim()) {
+            try {
+                payload = JSON.parse(body);
+            } catch (error) {
+                if (!(error instanceof SyntaxError)) throw error;
+                if (response.ok) throw new Error('Máy chủ trả về dữ liệu JSON không hợp lệ.');
+                payload = { message: body };
+            }
+        }
+        return { response, payload };
+    })();
+    const timedOut = new Promise((_, reject) => {
+        timeout = setTimeout(() => {
+            controller.abort();
+            reject(new Error(`Máy chủ không phản hồi sau ${API_REQUEST_TIMEOUT_MS / 1000} giây. Kiểm tra kết nối API và cơ sở dữ liệu.`));
+        }, API_REQUEST_TIMEOUT_MS);
+    });
+    try {
+        return await Promise.race([request, timedOut]);
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
 async function apiRequest(baseUrl, path, options = {}) {
     const headers = { Accept: 'application/json', ...(options.headers || {}) };
     if (options.body) headers['Content-Type'] = 'application/json';
     if (state.accessToken) headers.Authorization = `Bearer ${state.accessToken}`;
     const url = `${baseUrl}${path}`;
-    let response = await fetch(url, { ...options, headers });
+    let { response, payload } = await fetchWithTimeout(url, { ...options, headers });
     const publicAuthPaths = [
         '/auth/login',
         '/auth/register',
@@ -108,11 +139,10 @@ async function apiRequest(baseUrl, path, options = {}) {
     if (response.status === 401 && state.refreshToken && !publicAuthPaths.includes(path)) {
         if (await refreshAccessToken()) {
             headers.Authorization = `Bearer ${state.accessToken}`;
-            response = await fetch(url, { ...options, headers });
+            ({ response, payload } = await fetchWithTimeout(url, { ...options, headers }));
         }
     }
     if (response.status === 204) return null;
-    const payload = await response.json().catch(() => null);
     if (!response.ok) {
         const error = new Error(payload?.detail || payload?.message || `Yêu cầu thất bại (HTTP ${response.status})`);
         error.status = response.status;
@@ -127,6 +157,13 @@ async function nestRequest(path, options = {}) {
 
 async function springRequest(path, options = {}) {
     return apiRequest(springApi, path, options);
+}
+
+function requireArrayPayload(payload, label) {
+    if (!Array.isArray(payload)) {
+        throw new Error(`Dữ liệu ${label} từ máy chủ không đúng định dạng.`);
+    }
+    return payload;
 }
 
 loginForm.addEventListener('submit', async (event) => {
@@ -158,7 +195,7 @@ function openPasswordRecoveryDialog() {
             <div class="dialog-fields" style="grid-template-columns:1fr">
                 <div class="dialog-field"><label>Tên đăng nhập, email, mã sinh viên hoặc mã giảng viên</label><input name="identifier" required maxlength="255" placeholder="Ví dụ: SV001 hoặc gv001@..." /></div>
                 <div class="dialog-field" id="resetTokenGroup" hidden><label>Mã đặt lại mật khẩu</label><input name="resetToken" maxlength="100" /></div>
-                <div class="dialog-field" id="newPasswordGroup" hidden><label>Mật khẩu mới</label><input name="password" type="password" minlength="12" maxlength="72" /></div>
+                <div class="dialog-field" id="newPasswordGroup" hidden><label>Mật khẩu mới</label><input name="password" type="password" minlength="5" maxlength="72" /></div>
             </div>
             <p id="forgotPasswordStatus" class="dialog-status"></p>
             <div class="dialog-actions"><button type="button" class="outline-button forgot-close">Đóng</button><button type="submit" class="primary-button" id="forgotPasswordSubmit">Gửi yêu cầu</button></div>
@@ -279,6 +316,16 @@ async function navigate(pageId) {
     const item = [...adminMenu, ...studentMenu].find((entry) => entry.id === pageId);
     portalTitle.textContent = item?.label || 'Bảng điều khiển';
     portalBreadcrumb.textContent = state.user?.roles.includes('ADMIN') ? 'Quản trị hệ thống' : 'Cổng sinh viên';
+    portalContent.innerHTML = `<section class="panel-card"><div class="empty-state"><strong>Đang tải ${escapeHtml(item?.label || 'trang')}...</strong></div></section>`;
+    if (['lecturers', 'courses', 'course-sections'].includes(pageId)) {
+        setTimeout(() => {
+            if (currentNavigation !== navigationVersion) return;
+            const loadingText = portalContent.querySelector('.empty-state strong')?.textContent || '';
+            if (loadingText.startsWith('Đang tải ')) {
+                renderResourceLoadError(item?.label || 'Dữ liệu', new Error('Tải dữ liệu quá lâu. Kiểm tra API hoặc kết nối cơ sở dữ liệu rồi thử lại.'), () => navigate(pageId));
+            }
+        }, API_REQUEST_TIMEOUT_MS + 5000);
+    }
 
     if (pageId === 'dashboard') return renderAdminDashboard();
     if (pageId === 'student-dashboard') return renderStudentDashboard();
@@ -286,10 +333,10 @@ async function navigate(pageId) {
     if (pageId === 'student-classes') return renderStudentClasses();
     if (pageId === 'lecturers') return renderSimpleResource('/lecturers', 'lecturer', currentNavigation);
     if (pageId === 'academic-catalogs') return renderAcademicCatalogs('departments', currentNavigation);
-    if (pageId === 'academic-years') return renderSimpleResource('/academic-years', 'academic-year');
-    if (pageId === 'school-years') return renderSchoolYearPage();
-    if (pageId === 'courses') return renderSimpleResource('/courses', 'course');
-    if (pageId === 'course-sections') return renderSimpleResource('/course-sections', 'course-section');
+    if (pageId === 'academic-years') return renderSimpleResource('/academic-years', 'academic-year', currentNavigation);
+    if (pageId === 'school-years') return renderSchoolYearPage(currentNavigation);
+    if (pageId === 'courses') return renderSimpleResource('/courses', 'course', currentNavigation);
+    if (pageId === 'course-sections') return renderSimpleResource('/course-sections', 'course-section', currentNavigation);
     if (pageId === 'registrations') return renderRegistrationAdmin();
     if (pageId === 'reports') return renderReports();
     if (pageId === 'accounts') return renderAccountManager();
@@ -440,7 +487,7 @@ async function renderStudentManager() {
         createOnlyFields: ['initialPassword'],
         inputTypes: { initialPassword: 'password', email: 'email', phone: 'tel' },
         requiredFields: ['code', 'fullName', 'studentClassessId', 'initialPassword'],
-        inputAttributes: { initialPassword: { minlength: '12', maxlength: '72', autocomplete: 'new-password' } },
+        inputAttributes: { initialPassword: { minlength: '5', maxlength: '72', autocomplete: 'new-password' } },
         formSelects: {
             studentClassessId: {
                 rows: classes,
@@ -756,11 +803,37 @@ function showClassPageError(message) {
 }
 
 async function renderSimpleResource(endpoint, kind, currentNavigation = navigationVersion) {
-    const rows = await springRequest(endpoint).catch(() => []);
+    const resourceTitles = {
+        lecturer: 'Quản lý giảng viên',
+        course: 'Quản lý học phần',
+        'course-section': 'Quản lý lớp học phần',
+        'academic-year': 'Quản lý niên khóa'
+    };
+    let rows;
+    try {
+        rows = requireArrayPayload(await springRequest(endpoint), resourceTitles[kind] || 'danh sách');
+    } catch (error) {
+        if (currentNavigation === navigationVersion) {
+            renderResourceLoadError(resourceTitles[kind] || 'Dữ liệu', error, () =>
+                renderSimpleResource(endpoint, kind, currentNavigation));
+        }
+        return;
+    }
+    if (currentNavigation !== navigationVersion) return;
     let lookupDefinitions = {};
     let formSelects = {};
     if (kind === 'lecturer') {
-        const departments = await springRequest('/departments').catch(() => []);
+        let departments;
+        try {
+            departments = requireArrayPayload(await springRequest('/departments'), 'khoa');
+        } catch (error) {
+            if (currentNavigation === navigationVersion) {
+                renderResourceLoadError('Danh sách khoa', error, () =>
+                    renderSimpleResource(endpoint, kind, currentNavigation));
+            }
+            return;
+        }
+        if (currentNavigation !== navigationVersion) return;
         lookupDefinitions = {
             departmentId: { rows: departments, codeKey: 'code', nameKey: 'name' }
         };
@@ -771,16 +844,41 @@ async function renderSimpleResource(endpoint, kind, currentNavigation = navigati
             }
         };
     } else if (kind === 'course') {
-        const departments = await springRequest('/departments').catch(() => []);
+        let departments;
+        try {
+            departments = requireArrayPayload(await springRequest('/departments'), 'khoa');
+        } catch (error) {
+            if (currentNavigation === navigationVersion) {
+                renderResourceLoadError('Danh sách khoa', error, () =>
+                    renderSimpleResource(endpoint, kind, currentNavigation));
+            }
+            return;
+        }
+        if (currentNavigation !== navigationVersion) return;
         lookupDefinitions = {
             departmentId: { rows: departments, codeKey: 'code', nameKey: 'name' }
         };
     } else if (kind === 'course-section') {
-        const [courses, semesters, gradingScales] = await Promise.all([
-            springRequest('/courses').catch(() => []),
-            springRequest('/semesters').catch(() => []),
-            springRequest('/academic-form-options/grading-scales').catch(() => [])
-        ]);
+        let courses;
+        let semesters;
+        let gradingScales;
+        try {
+            const lookups = await Promise.all([
+                springRequest('/courses'),
+                springRequest('/semesters'),
+                springRequest('/academic-form-options/grading-scales')
+            ]);
+            courses = requireArrayPayload(lookups[0], 'học phần');
+            semesters = requireArrayPayload(lookups[1], 'học kỳ');
+            gradingScales = requireArrayPayload(lookups[2], 'thang điểm');
+        } catch (error) {
+            if (currentNavigation === navigationVersion) {
+                renderResourceLoadError('Dữ liệu lớp học phần', error, () =>
+                    renderSimpleResource(endpoint, kind, currentNavigation));
+            }
+            return;
+        }
+        if (currentNavigation !== navigationVersion) return;
         lookupDefinitions = {
             courseId: { rows: courses, codeKey: 'code', nameKey: 'name' },
             semesterId: { rows: semesters, codeKey: 'code', nameKey: 'name' },
@@ -810,7 +908,8 @@ async function renderSimpleResource(endpoint, kind, currentNavigation = navigati
             createOnlyFields: ['initialPassword'],
             inputTypes: { initialPassword: 'password', email: 'email', phone: 'tel' },
             requiredFields: ['lecturerCode', 'fullName', 'departmentId', 'initialPassword'],
-            inputAttributes: { initialPassword: { minlength: '12', maxlength: '72', autocomplete: 'new-password' } },
+            inputAttributes: { initialPassword: { minlength: '5', maxlength: '72', autocomplete: 'new-password' } },
+            detailLabel: 'Thông tin giảng dạy',
             addLabel: 'Thêm giảng viên'
         },
         'academic-year': {
@@ -819,20 +918,15 @@ async function renderSimpleResource(endpoint, kind, currentNavigation = navigati
             fields: [['code', 'Mã niên khóa'], ['name', 'Tên niên khóa'], ['year', 'Niên khóa'], ['startDate', 'Ngày bắt đầu'], ['endDate', 'Ngày kết thúc'], ['isActive', 'Trạng thái']],
             addLabel: 'Thêm niên khóa'
         },
-        course: {
-            title: 'Quản lý học phần',
-            description: 'Danh mục học phần, tín chỉ, khoa và loại học phần.',
-            fields: [['code', 'Mã học phần'], ['name', 'Tên học phần'], ['nameEn', 'Tên tiếng Anh'], ['credits', 'Số tín chỉ'], ['departmentId', 'Khoa'], ['courseType', 'Loại học phần']],
-            addLabel: 'Thêm học phần'
-        },
         'course-section': {
             title: 'Quản lý lớp học phần',
             description: 'Học phần, học kỳ, thang điểm, sĩ số và trạng thái lớp.',
             fields: [['code', 'Mã lớp'], ['name', 'Tên lớp'], ['courseId', 'Học phần'], ['semesterId', 'Học kỳ'], ['gradingScaleId', 'Thang điểm'], ['maxStudents', 'Sĩ số tối đa'], ['status', 'Trạng thái']],
             requiredFields: ['code', 'name', 'courseId', 'semesterId', 'gradingScaleId'],
-            formNotice: lookupDefinitions.gradingScaleId.rows.length
-                ? ''
-                : 'Chưa có thang điểm trong cơ sở dữ liệu. Cần tạo thang điểm trước khi thêm lớp học phần.',
+            scheduleLabel: 'Lịch học',
+            formNotice: kind === 'course-section' && !(lookupDefinitions?.gradingScaleId?.rows?.length)
+                ? 'Chưa có thang điểm trong cơ sở dữ liệu. Cần tạo thang điểm trước khi thêm lớp học phần.'
+                : '',
             addLabel: 'Thêm lớp học phần'
         }
     }[kind];
@@ -846,11 +940,22 @@ async function renderSimpleResource(endpoint, kind, currentNavigation = navigati
     });
 }
 
-async function renderSchoolYearPage() {
+function renderResourceLoadError(title, error, retry) {
+    portalContent.innerHTML = `
+        <section class="page-heading"><div><h2>${escapeHtml(title)}</h2><p>Không tải được dữ liệu từ máy chủ.</p></div></section>
+        <section class="panel-card resource-card">
+            <div class="catalog-error" role="alert">${escapeHtml(error.message)}</div>
+            <button type="button" class="outline-button" id="resourceLoadRetry"><i class="bi bi-arrow-clockwise"></i>Thử lại</button>
+        </section>`;
+    document.getElementById('resourceLoadRetry').addEventListener('click', retry);
+}
+
+async function renderSchoolYearPage(currentNavigation = navigationVersion) {
     const [schoolYears, semesters] = await Promise.all([
         springRequest('/school-years').catch(() => []),
         springRequest('/semesters').catch(() => [])
     ]);
+    if (currentNavigation !== navigationVersion) return;
     const semesterLookup = {
         schoolYearId: { rows: schoolYears, codeKey: 'code', nameKey: 'name' }
     };
@@ -1287,7 +1392,7 @@ function renderResourceShell(config) {
                 <div class="search-box"><i class="bi bi-search"></i><input id="resourceSearch" type="search" placeholder="Tìm kiếm..." /></div>
                 <button type="button" class="outline-button" id="resourceRefresh"><i class="bi bi-arrow-clockwise"></i>Làm mới</button>
             </div>
-            <div id="resourceTable">${renderTable(config.rows, config.fields, config.lookupDefinitions)}</div>
+            <div id="resourceTable">${renderTable(config.rows, config.fields, config.lookupDefinitions, config)}</div>
         </section>
         <dialog id="resourceDialog" class="unified-dialog">
             <form id="resourceForm">
@@ -1302,13 +1407,13 @@ function renderResourceShell(config) {
         const keyword = search.value.trim().toLocaleLowerCase('vi');
         const filtered = config.rows.filter((row) =>
             Object.values(row).some((value) => value != null && String(value).toLocaleLowerCase('vi').includes(keyword)));
-        document.getElementById('resourceTable').innerHTML = renderTable(filtered, config.fields, config.lookupDefinitions);
+        document.getElementById('resourceTable').innerHTML = renderTable(filtered, config.fields, config.lookupDefinitions, config);
         bindResourceTableActions(config);
     });
     document.getElementById('resourceRefresh').addEventListener('click', async () => {
         const rows = await springRequest(config.endpoint).catch(() => []);
         config.rows = rows;
-        document.getElementById('resourceTable').innerHTML = renderTable(rows, config.fields);
+        document.getElementById('resourceTable').innerHTML = renderTable(rows, config.fields, config.lookupDefinitions, config);
         bindResourceTableActions(config);
     });
     bindResourceTableActions(config);
@@ -1316,14 +1421,14 @@ function renderResourceShell(config) {
     document.getElementById('resourceAdd').addEventListener('click', () => openResourceDialog(config));
 }
 
-function renderTable(rows, fields, lookupDefinitions = null) {
+function renderTable(rows, fields, lookupDefinitions = null, config = {}) {
     if (!Array.isArray(rows) || !rows.length) {
-        return `<div class="empty-state"><i class="bi bi-inbox"></i><strong>Chưa có dữ liệu</strong><span>Danh sách trống hoặc dữ liệu chưa được tải.</span></div>`;
+        return `<div class="empty-state"><i class="bi bi-inbox"></i><strong>Chưa có dữ liệu</strong><span>Chưa có bản ghi nào. Dùng nút Thêm ở phía trên để tạo dữ liệu.</span></div>`;
     }
     const body = rows.map((row) => `
         <tr>
             ${fields.map(([key, label]) => `<td><span class="mobile-label">${escapeHtml(label)}</span>${renderValue(key, row[key], lookupDefinitions)}</td>`).join('')}
-            <td class="table-actions"><button type="button" class="icon-button edit" data-edit-id="${escapeHtml(row.id)}" title="Sửa"><i class="bi bi-pencil-square"></i></button><button type="button" class="icon-button delete" data-delete-id="${escapeHtml(row.id)}" title="Xóa"><i class="bi bi-trash"></i></button></td>
+            <td class="table-actions">${config.detailLabel ? `<button type="button" class="icon-button" data-lecturer-details-id="${escapeHtml(row.id)}" title="${escapeHtml(config.detailLabel)}"><i class="bi bi-person-lines-fill"></i></button>` : ''}${config.scheduleLabel ? `<button type="button" class="icon-button" data-course-section-schedules-id="${escapeHtml(row.id)}" title="${escapeHtml(config.scheduleLabel)}"><i class="bi bi-calendar-week"></i></button>` : ''}<button type="button" class="icon-button edit" data-edit-id="${escapeHtml(row.id)}" title="Sửa"><i class="bi bi-pencil-square"></i></button><button type="button" class="icon-button delete" data-delete-id="${escapeHtml(row.id)}" title="Xóa"><i class="bi bi-trash"></i></button></td>
         </tr>`).join('');
     return `<div class="table-scroll"><table class="unified-table"><thead><tr>${fields.map(([, label]) => `<th>${escapeHtml(label)}</th>`).join('')}<th class="text-end">Thao tác</th></tr></thead><tbody>${body}</tbody></table></div><div class="table-footer"><span>${rows.length} bản ghi</span></div>`;
 }
@@ -1333,21 +1438,21 @@ function renderValue(key, value, lookupDefinitions = null) {
     if (key === 'isActive') return value ? '<span class="status-badge active">Đang hiệu lực</span>' : '<span class="status-badge muted">Ngừng hiệu lực</span>';
     if (key === 'status') {
         const statusLabels = {
-            open: 'Đang mở',
-            planned: 'Dự kiến',
-            closed: 'Đã đóng',
-            canceled: 'Đã hủy',
-            cancelled: 'Đã hủy',
+            DRAFT: 'Mới tạo, đang chuẩn bị',
+            OPEN: 'Đang mở đăng ký',
+            CLOSED: 'Đã đóng đăng ký',
+            COMPLETED: 'Đã kết thúc và hoàn thành',
+            CANCELLED: 'Lớp bị hủy',
             REGISTERED: 'Chờ duyệt',
             CONFIRMED: 'Đã duyệt',
             REJECTED: 'Đã từ chối',
             STUDYING: 'Đang học',
-            COMPLETED: 'Hoàn thành',
             DROPPED: 'Đã rút'
         };
-        const label = statusLabels[String(value)] || statusLabels[String(value).toUpperCase()] || String(value);
-        const kind = ['open', 'CONFIRMED', 'COMPLETED'].includes(String(value)) ? 'active'
-            : ['closed', 'canceled', 'cancelled', 'CANCELLED', 'DROPPED', 'REJECTED'].includes(String(value)) ? 'muted'
+        const normalizedStatus = String(value).toUpperCase();
+        const label = statusLabels[normalizedStatus] || String(value);
+        const kind = ['OPEN', 'CONFIRMED', 'COMPLETED'].includes(normalizedStatus) ? 'active'
+            : ['CLOSED', 'CANCELLED', 'DROPPED', 'REJECTED'].includes(normalizedStatus) ? 'muted'
             : 'waiting';
         return `<span class="status-badge ${kind}">${escapeHtml(label)}</span>`;
     }
@@ -1369,18 +1474,297 @@ function renderValue(key, value, lookupDefinitions = null) {
 }
 
 function bindResourceTableActions(config) {
+    document.querySelectorAll('[data-lecturer-details-id]').forEach((button) =>
+        button.addEventListener('click', () => openLecturerDetails(button.dataset.lecturerDetailsId, config)));
+    document.querySelectorAll('[data-course-section-schedules-id]').forEach((button) =>
+        button.addEventListener('click', () => openCourseSectionSchedules(button.dataset.courseSectionSchedulesId, config)));
     document.querySelectorAll('[data-delete-id]').forEach((button) => {
         button.addEventListener('click', async () => {
             if (!confirm('Xóa mềm bản ghi này?')) return;
             await springRequest(`/${config.endpoint.split('/').filter(Boolean).pop()}/${encodeURIComponent(button.dataset.deleteId)}`, { method: 'DELETE' }).catch((error) => alert(error.message));
             const rows = await springRequest(config.endpoint).catch(() => []);
             config.rows = rows;
-            document.getElementById('resourceTable').innerHTML = renderTable(rows, config.fields);
+            document.getElementById('resourceTable').innerHTML = renderTable(rows, config.fields, config.lookupDefinitions, config);
             bindResourceTableActions(config);
         });
     });
     document.querySelectorAll('[data-edit-id]').forEach((button) =>
         button.addEventListener('click', () => openResourceDialog(config, config.rows.find((row) => row.id === button.dataset.editId))));
+}
+
+async function openLecturerDetails(lecturerId, config) {
+    const lecturer = config.rows.find((row) => normalizeIdentifier(row.id) === normalizeIdentifier(lecturerId));
+    if (!lecturer) return;
+
+    const dialog = document.createElement('dialog');
+    dialog.className = 'unified-dialog lecturer-details-dialog';
+    dialog.innerHTML = `
+        <div class="dialog-heading"><div><small>HỒ SƠ GIẢNG VIÊN</small><h2>${escapeHtml(lecturer.fullName || lecturer.lecturerCode)}</h2></div><button type="button" class="dialog-close" aria-label="Đóng"><i class="bi bi-x-lg"></i></button></div>
+        <div class="lecturer-details-content"><div class="empty-state"><strong>Đang tải thông tin giảng dạy...</strong></div></div>
+        <p class="dialog-status" role="alert"></p>
+        <div class="dialog-actions"><button type="button" class="outline-button lecturer-details-close">Đóng</button></div>`;
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.querySelectorAll('.dialog-close, .lecturer-details-close').forEach((button) =>
+        button.addEventListener('click', () => dialog.close()));
+    dialog.showModal();
+
+    const content = dialog.querySelector('.lecturer-details-content');
+    const status = dialog.querySelector('.dialog-status');
+    const weekdayLabels = ['', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật'];
+    const formatTime = (value) => value == null ? '' : String(value).slice(0, 5);
+
+    const renderDetails = async () => {
+        status.textContent = '';
+        content.innerHTML = '<div class="empty-state"><strong>Đang tải thông tin giảng dạy...</strong></div>';
+        try {
+            const [teachingRows, majors, sections, courses, assignments] = await Promise.all([
+                springRequest(`/lecturers/${encodeURIComponent(lecturer.id)}/teaching`),
+                springRequest('/majors'),
+                springRequest('/course-sections'),
+                springRequest('/courses'),
+                springRequest('/lecturer-course-classes')
+            ]);
+            const lecturerInfo = teachingRows.find((row) => row.departmentId) || teachingRows[0] || {};
+            const lecturerMajors = majors.filter((major) =>
+                normalizeIdentifier(major.departmentId) === normalizeIdentifier(lecturerInfo.departmentId)
+                && major.isActive !== false);
+            const assignmentGroups = new Map();
+            teachingRows.filter((row) => row.assignmentId).forEach((row) => {
+                if (!assignmentGroups.has(row.assignmentId)) {
+                    assignmentGroups.set(row.assignmentId, { ...row, schedules: [] });
+                }
+                if (row.scheduleId) assignmentGroups.get(row.assignmentId).schedules.push(row);
+            });
+            const assignedSectionIds = new Set(assignments
+                .filter((assignment) => assignment.isActive !== false)
+                .map((assignment) => normalizeIdentifier(assignment.courseSectionId || assignment.courseClassId)));
+            const availableSections = sections.filter((section) =>
+                section.isActive !== false
+                && !['COMPLETED', 'CANCELLED'].includes(String(section.status || '').toUpperCase())
+                && !assignedSectionIds.has(normalizeIdentifier(section.id)));
+            const courseById = new Map(courses.map((course) => [normalizeIdentifier(course.id), course]));
+            const groupsHtml = [...assignmentGroups.values()].map((assignment) => {
+                const course = courseById.get(normalizeIdentifier(assignment.courseId));
+                const scheduleHtml = assignment.schedules.length
+                    ? assignment.schedules.map((schedule) => `
+                        <div class="lecturer-schedule-row">
+                            <span>${escapeHtml(weekdayLabels[Number(schedule.weekday)] || 'Chưa rõ thứ')}</span>
+                            <strong>${escapeHtml(formatTime(schedule.startTime))} – ${escapeHtml(formatTime(schedule.endTime))}</strong>
+                            <small>${escapeHtml(schedule.scheduleType || '')}</small>
+                            <small>${escapeHtml([schedule.effectiveFrom, schedule.effectiveTo].filter(Boolean).join(' – ') || 'Không giới hạn')}</small>
+                        </div>`).join('')
+                    : '<p class="muted-value">Chưa có lịch học cho lớp này.</p>';
+                return `
+                    <article class="lecturer-assignment-card">
+                        <div class="lecturer-assignment-heading">
+                            <div><strong>${escapeHtml([assignment.courseSectionCode, assignment.courseSectionName].filter(Boolean).join(' — ') || 'Lớp học phần')}</strong>
+                            <span>${escapeHtml([course?.code || assignment.courseCode, course?.name || assignment.courseName].filter(Boolean).join(' — ') || 'Chưa gắn học phần')}</span>
+                            <small>Khoa học phần: ${escapeHtml(assignment.courseDepartmentName || 'Chưa cập nhật')}</small></div>
+                            <button type="button" class="outline-button lecturer-assignment-delete" data-assignment-id="${escapeHtml(assignment.assignmentId)}">Gỡ phân công</button>
+                        </div>
+                        <div class="lecturer-schedule-list">${scheduleHtml}</div>
+                    </article>`;
+            }).join('');
+
+            content.innerHTML = `
+                <section class="lecturer-profile-summary">
+                    <div><small>ID giảng viên</small><code>${escapeHtml(lecturer.id)}</code></div>
+                    <div><small>Mã giảng viên</small><strong>${escapeHtml(lecturer.lecturerCode || '—')}</strong></div>
+                    <div><small>Họ và tên</small><strong>${escapeHtml(lecturer.fullName || '—')}</strong></div>
+                    <div><small>Khoa công tác</small><strong>${escapeHtml(lecturerInfo.departmentName || 'Chưa cập nhật')}</strong></div>
+                    <div class="lecturer-profile-wide"><small>Ngành thuộc khoa</small><strong>${escapeHtml(lecturerMajors.map((major) => [major.code, major.name].filter(Boolean).join(' — ')).join(', ') || 'Chưa có ngành đào tạo')}</strong></div>
+                </section>
+                <section class="lecturer-assignment-section">
+                    <div class="lecturer-assignment-toolbar"><h3>Học phần và lịch dạy</h3><button type="button" class="primary-button lecturer-assignment-add"><i class="bi bi-plus-lg"></i>Phân công lớp</button></div>
+                    ${groupsHtml || '<div class="empty-state"><strong>Chưa có lớp học phần được phân công</strong></div>'}
+                </section>`;
+
+            content.querySelector('.lecturer-assignment-add').addEventListener('click', () => {
+                if (!availableSections.length) {
+                    status.textContent = 'Không còn lớp học phần phù hợp để phân công.';
+                    return;
+                }
+                const options = availableSections.map((section) => {
+                    const course = courseById.get(normalizeIdentifier(section.courseId));
+                    const label = [section.code, section.name, course?.name].filter(Boolean).join(' — ');
+                    return `<option value="${escapeHtml(section.id)}">${escapeHtml(label)}</option>`;
+                }).join('');
+                const form = document.createElement('form');
+                form.className = 'lecturer-assignment-form';
+                form.innerHTML = `<label for="lecturerSectionSelect">Lớp học phần</label><select id="lecturerSectionSelect" name="courseSectionId" required><option value="">-- Chọn lớp học phần --</option>${options}</select><button type="submit" class="primary-button">Lưu phân công</button>`;
+                content.querySelector('.lecturer-assignment-section').insertBefore(form, content.querySelector('.lecturer-assignment-section').children[1]);
+                form.addEventListener('submit', async (event) => {
+                    event.preventDefault();
+                    const saveButton = form.querySelector('[type="submit"]');
+                    saveButton.disabled = true;
+                    try {
+                        await springRequest('/lecturer-course-classes', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                                lecturerId: lecturer.id,
+                                courseSectionId: form.elements.courseSectionId.value,
+                                role: 'PRIMARY'
+                            })
+                        });
+                        await renderDetails();
+                    } catch (error) {
+                        status.textContent = error.message;
+                    } finally {
+                        saveButton.disabled = false;
+                    }
+                });
+            });
+            content.querySelectorAll('.lecturer-assignment-delete').forEach((button) => {
+                button.addEventListener('click', async () => {
+                    if (!confirm('Gỡ phân công giảng viên khỏi lớp học phần này?')) return;
+                    button.disabled = true;
+                    try {
+                        await springRequest(`/lecturer-course-classes/${encodeURIComponent(button.dataset.assignmentId)}`, { method: 'DELETE' });
+                        await renderDetails();
+                    } catch (error) {
+                        status.textContent = error.message;
+                        button.disabled = false;
+                    }
+                });
+            });
+        } catch (error) {
+            content.innerHTML = '<div class="empty-state"><strong>Không tải được thông tin giảng dạy.</strong></div>';
+            status.textContent = error.message;
+        }
+    };
+
+    await renderDetails();
+}
+
+async function openCourseSectionSchedules(sectionId, config) {
+    const section = config.rows.find((row) => normalizeIdentifier(row.id) === normalizeIdentifier(sectionId));
+    if (!section) return;
+
+    const dialog = document.createElement('dialog');
+    dialog.className = 'unified-dialog lecturer-details-dialog';
+    dialog.innerHTML = `
+        <div class="dialog-heading"><div><small>LỊCH GIẢNG DẠY</small><h2>${escapeHtml(section.code)} — ${escapeHtml(section.name)}</h2></div><button type="button" class="dialog-close" aria-label="Đóng"><i class="bi bi-x-lg"></i></button></div>
+        <div class="lecturer-details-content"><div class="empty-state"><strong>Đang tải lịch học...</strong></div></div>
+        <p class="dialog-status" role="alert"></p>
+        <div class="dialog-actions"><button type="button" class="outline-button schedule-dialog-close">Đóng</button></div>`;
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.querySelectorAll('.dialog-close, .schedule-dialog-close').forEach((button) =>
+        button.addEventListener('click', () => dialog.close()));
+    dialog.showModal();
+
+    const content = dialog.querySelector('.lecturer-details-content');
+    const status = dialog.querySelector('.dialog-status');
+    const weekdays = ['', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật'];
+    const formatDate = (value) => value ? String(value).slice(0, 10) : 'Không giới hạn';
+
+    const renderSchedules = async () => {
+        status.textContent = '';
+        content.innerHTML = '<div class="empty-state"><strong>Đang tải lịch học...</strong></div>';
+        try {
+            const [schedules, rooms] = await Promise.all([
+                springRequest(`/course-sections/${encodeURIComponent(section.id)}/schedules`),
+                springRequest('/academic-form-options/rooms')
+            ]);
+            const roomById = new Map(rooms.map((room) => [normalizeIdentifier(room.id), room]));
+            const rows = schedules.length ? schedules.map((schedule) => {
+                const room = roomById.get(normalizeIdentifier(schedule.roomId));
+                const location = room
+                    ? [room.code, room.name].filter(Boolean).join(' — ')
+                    : schedule.scheduleType === 'ONLINE' ? 'Trực tuyến' : 'Chưa phân phòng';
+                return `<tr>
+                    <td>${escapeHtml(weekdays[Number(schedule.weekday)] || '—')}</td>
+                    <td>${escapeHtml(String(schedule.startTime || '').slice(0, 5))}</td>
+                    <td>${escapeHtml(String(schedule.endTime || '').slice(0, 5))}</td>
+                    <td>${escapeHtml(schedule.scheduleType || '—')}</td>
+                    <td>${escapeHtml(location)}</td>
+                    <td>${escapeHtml(formatDate(schedule.effectiveFrom))} – ${escapeHtml(formatDate(schedule.effectiveTo))}</td>
+                    <td class="table-actions"><button type="button" class="icon-button edit schedule-edit" data-schedule-id="${escapeHtml(schedule.id)}" title="Sửa"><i class="bi bi-pencil-square"></i></button><button type="button" class="icon-button delete schedule-delete" data-schedule-id="${escapeHtml(schedule.id)}" title="Xóa"><i class="bi bi-trash"></i></button></td>
+                </tr>`;
+            }).join('') : '<tr><td colspan="7" class="muted-value">Lớp học phần chưa có lịch. Thêm lịch để hiển thị giờ dạy trong hồ sơ giảng viên.</td></tr>';
+
+            content.innerHTML = `
+                <div class="lecturer-assignment-toolbar"><h3>Lịch học lớp ${escapeHtml(section.code)}</h3><button type="button" class="primary-button schedule-add"><i class="bi bi-plus-lg"></i>Thêm lịch</button></div>
+                <div class="table-scroll"><table class="unified-table"><thead><tr><th>Thứ</th><th>Bắt đầu</th><th>Kết thúc</th><th>Hình thức</th><th>Phòng</th><th>Thời gian hiệu lực</th><th>Thao tác</th></tr></thead><tbody>${rows}</tbody></table></div>
+                <div class="lecturer-assignment-form-host"></div>`;
+            const formHost = content.querySelector('.lecturer-assignment-form-host');
+            const openForm = (record = null) => {
+                formHost.innerHTML = `
+                    <form class="lecturer-schedule-form">
+                        <h3>${record ? 'Sửa lịch học' : 'Thêm lịch học'}</h3>
+                        <div class="lecturer-schedule-fields">
+                            <div class="dialog-field"><label>Thứ</label><select name="weekday" required>${weekdays.slice(1).map((label, index) => `<option value="${index + 1}"${Number(record?.weekday) === index + 1 ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
+                            <div class="dialog-field"><label>Giờ bắt đầu</label><input name="startTime" type="time" required value="${escapeHtml(String(record?.startTime || '').slice(0, 5))}" /></div>
+                            <div class="dialog-field"><label>Giờ kết thúc</label><input name="endTime" type="time" required value="${escapeHtml(String(record?.endTime || '').slice(0, 5))}" /></div>
+                            <div class="dialog-field"><label>Hình thức</label><select name="scheduleType" required><option value="ONSITE"${record?.scheduleType === 'ONSITE' ? ' selected' : ''}>Tại lớp</option><option value="ONLINE"${record?.scheduleType === 'ONLINE' ? ' selected' : ''}>Trực tuyến</option><option value="UNASSIGNED"${record?.scheduleType === 'UNASSIGNED' ? ' selected' : ''}>Chưa xác định</option></select></div>
+                            <div class="dialog-field schedule-room-field"><label>Phòng học</label><select name="roomId"><option value="">-- Chọn phòng --</option>${rooms.map((room) => `<option value="${escapeHtml(room.id)}"${normalizeIdentifier(room.id) === normalizeIdentifier(record?.roomId) ? ' selected' : ''}>${escapeHtml([room.code, room.name].filter(Boolean).join(' — '))}</option>`).join('')}</select></div>
+                            <div class="dialog-field"><label>Hiệu lực từ</label><input name="effectiveFrom" type="date" value="${escapeHtml(record?.effectiveFrom || '')}" /></div>
+                            <div class="dialog-field"><label>Hiệu lực đến</label><input name="effectiveTo" type="date" value="${escapeHtml(record?.effectiveTo || '')}" /></div>
+                        </div>
+                        <div class="dialog-actions"><button type="button" class="outline-button schedule-cancel">Hủy</button><button type="submit" class="primary-button">Lưu lịch</button></div>
+                    </form>`;
+                const form = formHost.querySelector('form');
+                const typeSelect = form.elements.scheduleType;
+                const roomSelect = form.elements.roomId;
+                const updateRoomRequirement = () => {
+                    const onsite = typeSelect.value === 'ONSITE';
+                    form.querySelector('.schedule-room-field').hidden = !onsite;
+                    roomSelect.required = onsite;
+                    if (!onsite) roomSelect.value = '';
+                };
+                typeSelect.addEventListener('change', updateRoomRequirement);
+                updateRoomRequirement();
+                form.querySelector('.schedule-cancel').addEventListener('click', () => { formHost.replaceChildren(); });
+                form.addEventListener('submit', async (event) => {
+                    event.preventDefault();
+                    const save = form.querySelector('[type="submit"]');
+                    const values = new FormData(form);
+                    const payload = {
+                        weekday: Number(values.get('weekday')),
+                        startTime: values.get('startTime'),
+                        endTime: values.get('endTime'),
+                        scheduleType: values.get('scheduleType'),
+                        roomId: values.get('roomId') || null,
+                        effectiveFrom: values.get('effectiveFrom') || null,
+                        effectiveTo: values.get('effectiveTo') || null
+                    };
+                    save.disabled = true;
+                    try {
+                        await springRequest(`/course-sections/${encodeURIComponent(section.id)}/schedules${record ? `/${encodeURIComponent(record.id)}` : ''}`, {
+                            method: record ? 'PUT' : 'POST',
+                            body: JSON.stringify(payload)
+                        });
+                        await renderSchedules();
+                    } catch (error) {
+                        status.textContent = error.message;
+                        save.disabled = false;
+                    }
+                });
+            };
+            content.querySelector('.schedule-add').addEventListener('click', () => openForm());
+            content.querySelectorAll('.schedule-edit').forEach((button) =>
+                button.addEventListener('click', () => openForm(schedules.find((schedule) => schedule.id === button.dataset.scheduleId))));
+            content.querySelectorAll('.schedule-delete').forEach((button) => {
+                button.addEventListener('click', async () => {
+                    if (!confirm('Xóa lịch học này?')) return;
+                    button.disabled = true;
+                    try {
+                        await springRequest(`/course-sections/${encodeURIComponent(section.id)}/schedules/${encodeURIComponent(button.dataset.scheduleId)}`, { method: 'DELETE' });
+                        await renderSchedules();
+                    } catch (error) {
+                        status.textContent = error.message;
+                        button.disabled = false;
+                    }
+                });
+            });
+        } catch (error) {
+            content.innerHTML = '<div class="empty-state"><strong>Không tải được lịch học.</strong></div>';
+            status.textContent = error.message;
+        }
+    };
+
+    await renderSchedules();
 }
 
 function openResourceDialog(config, record = null) {
@@ -1694,7 +2078,7 @@ async function openCreateAccountDialog() {
                 <div class="dialog-field"><label>Tên đăng nhập</label><input name="username" required minlength="3" maxlength="100" /></div>
                 <div class="dialog-field"><label>Họ và tên hiển thị</label><input name="displayName" required maxlength="255" /></div>
                 <div class="dialog-field"><label>Email</label><input name="email" type="email" maxlength="254" /></div>
-                <div class="dialog-field"><label>Mật khẩu</label><input name="password" type="password" required minlength="12" maxlength="72" /></div>
+                <div class="dialog-field"><label>Mật khẩu</label><input name="password" type="password" required minlength="5" maxlength="72" /></div>
             </div>
             <p id="createManagedStatus" class="dialog-status">${roles.length ? '' : 'Không có role độc lập đang hoạt động.'}</p>
             <div class="dialog-actions"><button type="button" class="outline-button account-close">Hủy</button><button type="submit" class="primary-button" ${roles.length ? '' : 'disabled'}>Tạo tài khoản</button></div>
@@ -1774,7 +2158,7 @@ function openResetPasswordDialog(userId) {
         <form id="adminResetPasswordForm">
             <div class="dialog-heading"><div><small>HỖ TRỢ TÀI KHOẢN</small><h2>Đặt lại mật khẩu</h2></div><button type="button" class="dialog-close reset-close"><i class="bi bi-x-lg"></i></button></div>
             <div class="dialog-fields" style="grid-template-columns:1fr">
-                <div class="dialog-field"><label>Mật khẩu mới</label><input name="password" type="password" required minlength="12" maxlength="72" /></div>
+                <div class="dialog-field"><label>Mật khẩu mới</label><input name="password" type="password" required minlength="5" maxlength="72" /></div>
             </div>
             <p id="resetPasswordStatus" class="dialog-status"></p>
             <div class="dialog-actions"><button type="button" class="outline-button reset-close">Hủy</button><button type="submit" class="primary-button">Cập nhật mật khẩu</button></div>

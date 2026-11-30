@@ -73,12 +73,16 @@ BEGIN
         [name] NVARCHAR(255) NULL,
         [course_id] UNIQUEIDENTIFIER NULL,
         [semester_id] UNIQUEIDENTIFIER NULL,
+        [grading_scale_id] UNIQUEIDENTIFIER NULL,
         [room_id] UNIQUEIDENTIFIER NULL,
         [building_id] UNIQUEIDENTIFIER NULL,
         [max_students] INT NULL,
         [min_students] INT NULL,
         [class_type] NVARCHAR(255) NULL,
-        [status] NVARCHAR(50) NULL,
+        [status] NVARCHAR(30) NOT NULL
+            CONSTRAINT [DF_course_sections_status] DEFAULT (N'DRAFT')
+            CONSTRAINT [CK_course_sections_status]
+            CHECK ([status] IN (N'DRAFT', N'OPEN', N'CLOSED', N'COMPLETED', N'CANCELLED')),
         [registration_start] DATETIME2 NULL,
         [registration_end] DATETIME2 NULL,
         [note] NVARCHAR(255) NULL,

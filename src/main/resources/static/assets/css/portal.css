@@ -187,6 +187,34 @@ button, input { font: inherit; }
 .dialog-status { min-height: 20px; margin: 8px 18px 0; color: #dc2626; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); }
 
+.lecturer-details-dialog { width: min(850px, calc(100% - 30px)); max-height: 90vh; overflow: auto; }
+.lecturer-details-content { padding: 16px 18px; }
+.lecturer-profile-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: #f8fafc; }
+.lecturer-profile-summary > div { display: grid; gap: 4px; min-width: 0; }
+.lecturer-profile-summary small { color: var(--muted); }
+.lecturer-profile-summary code { overflow-wrap: anywhere; color: #334155; }
+.lecturer-profile-wide { grid-column: 1 / -1; }
+.lecturer-assignment-section { margin-top: 20px; }
+.lecturer-assignment-toolbar, .lecturer-assignment-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lecturer-assignment-toolbar { margin-bottom: 12px; }
+.lecturer-assignment-toolbar h3 { margin: 0; font-size: 16px; }
+.lecturer-assignment-card { margin-bottom: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; }
+.lecturer-assignment-heading > div { display: grid; gap: 4px; }
+.lecturer-assignment-heading span, .lecturer-assignment-heading small { color: var(--muted); }
+.lecturer-assignment-heading .lecturer-assignment-delete { flex: 0 0 auto; }
+.lecturer-schedule-list { display: grid; gap: 6px; margin-top: 12px; }
+.lecturer-schedule-row { display: flex; align-items: center; gap: 14px; padding: 8px 10px; border-radius: 7px; background: #f8fafc; }
+.lecturer-schedule-row small { margin-left: auto; color: var(--muted); }
+.lecturer-assignment-form { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.lecturer-assignment-form label { font-weight: 650; }
+.lecturer-assignment-form select { flex: 1; min-width: 0; height: 40px; border: 1px solid #d1d5db; border-radius: 8px; padding: 0 10px; background: #fff; }
+.lecturer-schedule-form { margin-top: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; }
+.lecturer-schedule-form h3 { margin: 0 0 12px; font-size: 15px; }
+.lecturer-schedule-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.lecturer-schedule-fields .schedule-room-field[hidden] { display: none; }
+.lecturer-schedule-fields input, .lecturer-schedule-fields select { width: 100%; height: 40px; border: 1px solid #d1d5db; border-radius: 8px; padding: 0 10px; background: #fff; }
+.lecturer-schedule-form .dialog-actions { padding-right: 0; padding-bottom: 0; }
+
 .section-card-grid { display: grid; grid-template-columns: repeat(3, minmax(220px, 1fr)); gap: 14px; }
 .section-card { min-height: 220px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; padding: 16px; background: #fff; }
 .section-card-heading { display: flex; justify-content: space-between; }
@@ -236,6 +264,11 @@ button, input { font: inherit; }
     .catalog-tabs { flex-direction: row; }
     .catalog-filter { max-width: none; width: 100%; }
     .dialog-fields { grid-template-columns: 1fr; max-height: 55vh; overflow: auto; }
+    .lecturer-profile-summary { grid-template-columns: 1fr; }
+    .lecturer-assignment-heading, .lecturer-assignment-form { align-items: stretch; flex-direction: column; }
+    .lecturer-schedule-row { flex-wrap: wrap; }
+    .lecturer-schedule-row small { margin-left: 0; }
+    .lecturer-schedule-fields { grid-template-columns: 1fr; }
     .catalog-details { grid-template-columns: 1fr; }
     .section-card-grid { grid-template-columns: 1fr; }
     .notification-item { grid-template-columns: 42px 1fr; }

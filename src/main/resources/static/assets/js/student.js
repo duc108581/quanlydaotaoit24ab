@@ -379,8 +379,8 @@ async function saveStudent(mode, id) {
         alert('Vui lòng nhập họ và tên');
         return;
     }
-    if (mode === 'create' && (!student.initialPassword || student.initialPassword.length < 12 || student.initialPassword.length > 72)) {
-        alert('Mật khẩu ban đầu cần từ 12 đến 72 ký tự');
+    if (mode === 'create' && (!student.initialPassword || student.initialPassword.length < 5 || student.initialPassword.length > 72)) {
+        alert('Mật khẩu ban đầu cần từ 5 đến 72 ký tự');
         return;
     }
 

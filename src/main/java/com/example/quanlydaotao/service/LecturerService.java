@@ -4,6 +4,7 @@ import java.util.UUID;
 import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -51,6 +52,56 @@ public class LecturerService extends AbstractCrudService<Lecturer> {
     @Override
     public Lecturer get(UUID id) {
         return hydrate(super.get(id));
+    }
+
+    public List<Map<String, Object>> teachingAssignments(UUID lecturerId) {
+        repository.findByIdAndDeletedAtIsNull(lecturerId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy giảng viên"));
+        return jdbcTemplate.queryForList("""
+                SELECT lecturer.id AS lecturerId,
+                       employee.department_id AS departmentId,
+                       department.name AS departmentName,
+                       assignment.id AS assignmentId,
+                       assignment.role AS assignmentRole,
+                       section.id AS courseSectionId,
+                       section.code AS courseSectionCode,
+                       section.name AS courseSectionName,
+                       section.status AS courseSectionStatus,
+                       course.id AS courseId,
+                       course.code AS courseCode,
+                       course.name AS courseName,
+                       course.department_id AS courseDepartmentId,
+                       courseDepartment.name AS courseDepartmentName,
+                       schedule.id AS scheduleId,
+                       schedule.weekday AS weekday,
+                       schedule.start_time AS startTime,
+                       schedule.end_time AS endTime,
+                       schedule.schedule_type AS scheduleType,
+                       schedule.effective_from AS effectiveFrom,
+                       schedule.effective_to AS effectiveTo
+                FROM lecturers lecturer
+                LEFT JOIN employees employee ON employee.id = lecturer.id
+                LEFT JOIN departments department ON department.id = employee.department_id
+                LEFT JOIN lecturer_course_sections assignment
+                    ON assignment.lecturer_id = lecturer.id
+                   AND assignment.deleted_at IS NULL
+                   AND assignment.is_active = 1
+                LEFT JOIN course_sections section
+                    ON section.id = assignment.course_section_id
+                   AND section.deleted_at IS NULL
+                LEFT JOIN courses course
+                    ON course.id = section.course_id
+                   AND course.deleted_at IS NULL
+                LEFT JOIN departments courseDepartment
+                    ON courseDepartment.id = course.department_id
+                LEFT JOIN course_section_schedules schedule
+                    ON schedule.course_section_id = section.id
+                   AND schedule.deleted_at IS NULL
+                   AND schedule.is_active = 1
+                WHERE lecturer.id = ?
+                  AND lecturer.deleted_at IS NULL
+                ORDER BY section.code, schedule.weekday, schedule.start_time
+                """, lecturerId);
     }
 
     @Override

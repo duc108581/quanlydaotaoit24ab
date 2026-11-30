@@ -146,7 +146,7 @@ const resources = {
             { name: 'maxStudents', label: 'Sĩ số tối đa', type: 'number', min: 1 },
             { name: 'minStudents', label: 'Sĩ số tối thiểu', type: 'number', min: 0 },
             { name: 'classType', label: 'Loại lớp', type: 'select', options: [['theory', 'Lý thuyết'], ['lab', 'Thực hành'], ['hybrid', 'Kết hợp'], ['repeat', 'Học lại']] },
-            { name: 'status', label: 'Trạng thái', type: 'select', options: [['DRAFT', 'Dự kiến'], ['OPEN', 'Đang mở đăng ký'], ['CLOSED', 'Đã đóng'], ['COMPLETED', 'Hoàn thành'], ['CANCELLED', 'Đã hủy']] },
+            { name: 'status', label: 'Trạng thái', type: 'select', options: [['DRAFT', 'Mới tạo, đang chuẩn bị'], ['OPEN', 'Đang mở đăng ký'], ['CLOSED', 'Đã đóng đăng ký'], ['COMPLETED', 'Đã kết thúc và hoàn thành'], ['CANCELLED', 'Lớp bị hủy']] },
             { name: 'registrationStart', label: 'Bắt đầu đăng ký', type: 'datetime-local' },
             { name: 'registrationEnd', label: 'Kết thúc đăng ký', type: 'datetime-local' },
             { name: 'note', label: 'Ghi chú', type: 'textarea', wide: true },
@@ -418,6 +418,7 @@ function renderRecords() {
             ${columns.map((column) => `<td>${renderCell(column, record[column])}</td>`).join('')}
             <td class="text-end">
                 <div class="table-actions">
+                    ${activeKey === 'course-sections' ? `<button type="button" class="btn btn-sm" title="Quản lý lịch học" aria-label="Quản lý lịch học" data-action="schedules" data-id="${escapeHtml(record.id)}"><i class="bi bi-calendar-week"></i></button>` : ''}
                     <button type="button" class="btn btn-sm" title="Sửa" aria-label="Sửa"
                             data-action="edit" data-id="${escapeHtml(record.id)}"><i class="bi bi-pencil-square"></i></button>
                     <button type="button" class="btn btn-sm" title="Xóa mềm" aria-label="Xóa"
@@ -459,6 +460,13 @@ async function handleTableAction(event) {
         return;
     }
     const { action, id } = button.dataset;
+    if (action === 'schedules') {
+        const section = activeRecords.find((item) => item.id === id);
+        if (section) {
+            await openCourseSectionSchedules(section);
+        }
+        return;
+    }
     if (action === 'edit') {
         const record = activeRecords.find((item) => item.id === id);
         if (record) {
@@ -478,6 +486,146 @@ async function handleTableAction(event) {
             button.disabled = false;
         }
     }
+}
+
+async function openCourseSectionSchedules(section) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'record-dialog schedule-dialog';
+    dialog.innerHTML = `
+        <div class="schedule-dialog-content">
+            <div class="dialog-header">
+                <div><span class="text-primary small fw-semibold">LỊCH HỌC</span><h2 class="h5 mb-0 mt-1">${escapeHtml(section.code)} — ${escapeHtml(section.name)}</h2></div>
+                <button type="button" class="btn-close schedule-close" aria-label="Đóng"></button>
+            </div>
+            <div class="schedule-error alert alert-danger d-none" role="alert"></div>
+            <div class="schedule-list text-secondary py-3">Đang tải lịch học...</div>
+            <div class="schedule-form-host"></div>
+            <div class="dialog-actions"><button type="button" class="btn btn-outline-secondary schedule-close">Đóng</button></div>
+        </div>`;
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.querySelectorAll('.schedule-close').forEach((button) =>
+        button.addEventListener('click', () => dialog.close()));
+    dialog.showModal();
+
+    const endpoint = `${API_ENDPOINTS.COURSE_SECTIONS}/${encodeURIComponent(section.id)}/schedules`;
+    const list = dialog.querySelector('.schedule-list');
+    const formHost = dialog.querySelector('.schedule-form-host');
+    const errorBox = dialog.querySelector('.schedule-error');
+    const weekdays = ['', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật'];
+    const reportError = (error) => {
+        errorBox.textContent = error.message || 'Không thể thực hiện thao tác.';
+        errorBox.classList.remove('d-none');
+    };
+
+    const renderScheduleList = async () => {
+        errorBox.classList.add('d-none');
+        list.textContent = 'Đang tải lịch học...';
+        formHost.replaceChildren();
+        try {
+            const [schedules, rooms] = await Promise.all([
+                fetchJson(endpoint),
+                fetchJson(`${API_ENDPOINTS.ACADEMIC_FORM_OPTIONS}/rooms`)
+            ]);
+            const roomById = new Map(rooms.map((room) => [normalizeIdentifier(room.id), room]));
+            list.innerHTML = `
+                <div class="schedule-toolbar"><strong>${schedules.length} lịch học</strong><button type="button" class="btn btn-primary btn-sm schedule-add"><i class="bi bi-plus-lg me-1"></i>Thêm lịch</button></div>
+                <div class="table-responsive"><table class="table table-hover align-middle"><thead><tr><th>Thứ</th><th>Bắt đầu</th><th>Kết thúc</th><th>Hình thức</th><th>Phòng</th><th>Hiệu lực</th><th>Thao tác</th></tr></thead><tbody>
+                    ${schedules.length ? schedules.map((schedule) => {
+                        const room = roomById.get(normalizeIdentifier(schedule.roomId));
+                        const location = room
+                            ? [room.code, room.name].filter(Boolean).join(' — ')
+                            : schedule.scheduleType === 'ONLINE' ? 'Trực tuyến' : 'Chưa phân phòng';
+                        return `<tr>
+                            <td>${escapeHtml(weekdays[Number(schedule.weekday)] || '—')}</td>
+                            <td>${escapeHtml(String(schedule.startTime || '').slice(0, 5))}</td>
+                            <td>${escapeHtml(String(schedule.endTime || '').slice(0, 5))}</td>
+                            <td>${escapeHtml(schedule.scheduleType || '—')}</td>
+                            <td>${escapeHtml(location)}</td>
+                            <td>${escapeHtml(String(schedule.effectiveFrom || 'Không giới hạn').slice(0, 10))} – ${escapeHtml(String(schedule.effectiveTo || 'Không giới hạn').slice(0, 10))}</td>
+                            <td class="text-nowrap"><button type="button" class="btn btn-sm" title="Sửa" aria-label="Sửa" data-schedule-edit="${escapeHtml(schedule.id)}"><i class="bi bi-pencil-square"></i></button><button type="button" class="btn btn-sm" title="Xóa" aria-label="Xóa" data-schedule-delete="${escapeHtml(schedule.id)}"><i class="bi bi-trash"></i></button></td>
+                        </tr>`;
+                    }).join('') : '<tr><td colspan="7" class="text-center text-secondary py-4">Chưa có lịch học. Thêm lịch để hiển thị giờ dạy trong hồ sơ giảng viên.</td></tr>'}
+                </tbody></table></div>`;
+
+            const openForm = (record = null) => {
+                formHost.innerHTML = `
+                    <form class="schedule-form">
+                        <h3>${record ? 'Sửa lịch học' : 'Thêm lịch học'}</h3>
+                        <div class="schedule-fields">
+                            <div class="field-group"><label class="form-label">Thứ</label><select class="form-select" name="weekday" required>${weekdays.slice(1).map((label, index) => `<option value="${index + 1}"${Number(record?.weekday) === index + 1 ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
+                            <div class="field-group"><label class="form-label">Giờ bắt đầu</label><input class="form-control" name="startTime" type="time" required value="${escapeHtml(String(record?.startTime || '').slice(0, 5))}"></div>
+                            <div class="field-group"><label class="form-label">Giờ kết thúc</label><input class="form-control" name="endTime" type="time" required value="${escapeHtml(String(record?.endTime || '').slice(0, 5))}"></div>
+                            <div class="field-group"><label class="form-label">Hình thức</label><select class="form-select" name="scheduleType" required><option value="ONSITE"${record?.scheduleType === 'ONSITE' ? ' selected' : ''}>Tại lớp</option><option value="ONLINE"${record?.scheduleType === 'ONLINE' ? ' selected' : ''}>Trực tuyến</option><option value="UNASSIGNED"${record?.scheduleType === 'UNASSIGNED' ? ' selected' : ''}>Chưa xác định</option></select></div>
+                            <div class="field-group schedule-room-field"><label class="form-label">Phòng học</label><select class="form-select" name="roomId"><option value="">-- Chọn phòng --</option>${rooms.map((room) => `<option value="${escapeHtml(room.id)}"${normalizeIdentifier(room.id) === normalizeIdentifier(record?.roomId) ? ' selected' : ''}>${escapeHtml([room.code, room.name].filter(Boolean).join(' — '))}</option>`).join('')}</select></div>
+                            <div class="field-group"><label class="form-label">Hiệu lực từ</label><input class="form-control" name="effectiveFrom" type="date" value="${escapeHtml(record?.effectiveFrom || '')}"></div>
+                            <div class="field-group"><label class="form-label">Hiệu lực đến</label><input class="form-control" name="effectiveTo" type="date" value="${escapeHtml(record?.effectiveTo || '')}"></div>
+                        </div>
+                        <div class="dialog-actions"><button type="button" class="btn btn-outline-secondary schedule-cancel">Hủy</button><button type="submit" class="btn btn-primary">Lưu lịch</button></div>
+                    </form>`;
+                const form = formHost.querySelector('form');
+                const typeSelect = form.elements.scheduleType;
+                const roomSelect = form.elements.roomId;
+                const updateRoomField = () => {
+                    const onsite = typeSelect.value === 'ONSITE';
+                    form.querySelector('.schedule-room-field').hidden = !onsite;
+                    roomSelect.required = onsite;
+                    if (!onsite) roomSelect.value = '';
+                };
+                typeSelect.addEventListener('change', updateRoomField);
+                updateRoomField();
+                form.querySelector('.schedule-cancel').addEventListener('click', () => formHost.replaceChildren());
+                form.addEventListener('submit', async (event) => {
+                    event.preventDefault();
+                    const values = new FormData(form);
+                    const payload = {
+                        weekday: Number(values.get('weekday')),
+                        startTime: values.get('startTime'),
+                        endTime: values.get('endTime'),
+                        scheduleType: values.get('scheduleType'),
+                        roomId: values.get('roomId') || null,
+                        effectiveFrom: values.get('effectiveFrom') || null,
+                        effectiveTo: values.get('effectiveTo') || null
+                    };
+                    const saveButton = form.querySelector('[type="submit"]');
+                    saveButton.disabled = true;
+                    try {
+                        await fetchJson(`${endpoint}${record ? `/${encodeURIComponent(record.id)}` : ''}`, {
+                            method: record ? 'PUT' : 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        await renderScheduleList();
+                    } catch (error) {
+                        reportError(error);
+                        saveButton.disabled = false;
+                    }
+                });
+            };
+            list.querySelector('.schedule-add').addEventListener('click', () => openForm());
+            list.querySelectorAll('[data-schedule-edit]').forEach((button) =>
+                button.addEventListener('click', () =>
+                    openForm(schedules.find((schedule) => schedule.id === button.dataset.scheduleEdit))));
+            list.querySelectorAll('[data-schedule-delete]').forEach((button) => {
+                button.addEventListener('click', async () => {
+                    if (!window.confirm('Xóa lịch học này?')) return;
+                    button.disabled = true;
+                    try {
+                        await fetchJson(`${endpoint}/${encodeURIComponent(button.dataset.scheduleDelete)}`, { method: 'DELETE' });
+                        await renderScheduleList();
+                    } catch (error) {
+                        reportError(error);
+                        button.disabled = false;
+                    }
+                });
+            });
+        } catch (error) {
+            list.textContent = 'Không thể tải lịch học.';
+            reportError(error);
+        }
+    };
+
+    await renderScheduleList();
 }
 
 async function openDialog(record = null) {

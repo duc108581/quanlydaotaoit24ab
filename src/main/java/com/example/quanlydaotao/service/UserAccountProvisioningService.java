@@ -34,7 +34,7 @@ public class UserAccountProvisioningService {
                 || normalizedDisplayName.isEmpty() || normalizedDisplayName.length() > 255
                 || (normalizedEmail != null && (normalizedEmail.length() > 254
                         || !normalizedEmail.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")))
-                || password == null || password.length() < 12 || password.length() > 72
+                || password == null || password.length() < 5 || password.length() > 72
                 || requestedRoles == null || requestedRoles.isEmpty()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "Tên đăng nhập, email, họ tên, mật khẩu và role hợp lệ là bắt buộc");

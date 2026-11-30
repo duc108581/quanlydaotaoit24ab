@@ -103,7 +103,7 @@ public class AuthController {
         List<String> roles = roleValues(request.get("roles"));
         if (username == null || username.length() < 3 || username.length() > 100
                 || displayName == null || displayName.length() > 255
-                || password == null || password.length() < 12 || password.length() > 72
+                || password == null || password.length() < 5 || password.length() > 72
                 || roles.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of(
                     "message", "Username, displayName, mật khẩu hợp lệ và ít nhất một role là bắt buộc."));
@@ -311,9 +311,9 @@ public class AuthController {
             @PathVariable UUID id,
             @RequestBody Map<String, String> request) {
         String password = request.getOrDefault("password", "");
-        if (password.length() < 12 || password.length() > 72) {
+        if (password.length() < 5 || password.length() > 72) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("message", "Mật khẩu cần từ 12 đến 72 ký tự."));
+                    .body(Map.of("message", "Mật khẩu cần từ 5 đến 72 ký tự."));
         }
         int updated = jdbcTemplate.update("""
                 UPDATE users
@@ -361,9 +361,9 @@ public class AuthController {
         String token = request.getOrDefault("token", "");
         String password = request.getOrDefault("password", "");
         String identifier = resetTokens.remove(token);
-        if (identifier == null || password.length() < 12 || password.length() > 72) {
+        if (identifier == null || password.length() < 5 || password.length() > 72) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("message", "Mã đặt lại không hợp lệ hoặc mật khẩu cần từ 12 đến 72 ký tự."));
+                    .body(Map.of("message", "Mã đặt lại không hợp lệ hoặc mật khẩu cần từ 5 đến 72 ký tự."));
         }
         List<UUID> accounts = jdbcTemplate.query("""
             SELECT id
