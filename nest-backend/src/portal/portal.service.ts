@@ -31,40 +31,305 @@ interface CountRow {
   enrolled: number;
 }
 
+interface OpenSectionRow {
+  id: string;
+  code: string;
+  name: string;
+  courseCode: string | null;
+  courseName: string | null;
+  credits: number | string | null;
+  maxStudents: number | null;
+  enrolled: number | string;
+  semesterCode: string | null;
+  semesterName: string | null;
+  schoolYearCode: string | null;
+  schoolYearName: string | null;
+  lecturerId: string | null;
+  lecturerCode: string | null;
+  lecturerName: string | null;
+  scheduleId: string | null;
+  weekday: number | null;
+  startTime: string | null;
+  endTime: string | null;
+  scheduleType: string | null;
+  roomCode: string | null;
+  roomName: string | null;
+}
+
 export interface RegistrationRow {
   id: string;
+  courseSectionId: string;
   studentCode: string;
   studentName: string;
+  courseCode: string | null;
   sectionCode: string;
   sectionName: string;
   courseName: string | null;
+  credits: number | null;
+  semesterCode: string | null;
+  semesterName: string | null;
+  schoolYearCode: string | null;
+  schoolYearName: string | null;
   registrationDate: Date | null;
   status: string;
+}
+
+export interface StudentScheduleRow {
+  id: string;
+  courseSectionId: string;
+  courseCode: string | null;
+  courseName: string | null;
+  sectionCode: string;
+  semesterCode: string | null;
+  semesterName: string | null;
+  schoolYearName: string | null;
+  weekday: number;
+  startTime: string;
+  endTime: string;
+  scheduleType: string;
+  roomCode: string | null;
+  roomName: string | null;
+  lecturerCode: string | null;
+  lecturerName: string | null;
 }
 
 @Injectable()
 export class PortalService {
   constructor(private readonly database: DatabaseService) {}
 
-  openSections() {
-    return this.database.query(`
-      SELECT cs.id, cs.code, cs.name, c.name AS courseName, c.credits,
-             cs.max_students AS maxStudents, COUNT(r.id) AS enrolled
+  async openSections() {
+    const rows = await this.database.query<OpenSectionRow>(`
+      SELECT cs.id, cs.code, cs.name, c.code AS courseCode,
+             c.name AS courseName, c.credits,
+             cs.max_students AS maxStudents,
+             COALESCE(registrationCount.enrolled, 0) AS enrolled,
+             semester.code AS semesterCode, semester.name AS semesterName,
+             schoolYear.code AS schoolYearCode, schoolYear.name AS schoolYearName,
+             lecturer.id AS lecturerId, lecturer.lecturer_code AS lecturerCode,
+             employee.full_name AS lecturerName,
+             schedule.id AS scheduleId, schedule.weekday,
+             CONVERT(varchar(8), schedule.start_time, 108) AS startTime,
+             CONVERT(varchar(8), schedule.end_time, 108) AS endTime,
+             schedule.schedule_type AS scheduleType,
+             room.room_code AS roomCode, room.room_name AS roomName
       FROM course_sections cs
       LEFT JOIN courses c ON c.id = cs.course_id
-      LEFT JOIN course_registrations r
-        ON r.course_section_id = cs.id
-       AND r.deleted_at IS NULL
-       AND r.is_active_registration = 1
-       AND r.status IN ('REGISTERED', 'CONFIRMED')
+      LEFT JOIN semesters semester ON semester.id = cs.semester_id
+      LEFT JOIN school_years schoolYear ON schoolYear.id = semester.school_year_id
+      LEFT JOIN (
+        SELECT course_section_id, COUNT(*) AS enrolled
+        FROM course_registrations
+        WHERE deleted_at IS NULL
+          AND is_active_registration = 1
+          AND status IN ('REGISTERED', 'CONFIRMED')
+        GROUP BY course_section_id
+      ) registrationCount ON registrationCount.course_section_id = cs.id
+      LEFT JOIN lecturer_course_sections assignment
+        ON assignment.course_section_id = cs.id
+       AND assignment.deleted_at IS NULL
+       AND COALESCE(assignment.is_active, 1) = 1
+      LEFT JOIN lecturers lecturer
+        ON lecturer.id = assignment.lecturer_id
+       AND lecturer.deleted_at IS NULL
+      LEFT JOIN employees employee
+        ON employee.id = lecturer.id
+       AND employee.deleted_at IS NULL
+      LEFT JOIN course_section_schedules schedule
+        ON schedule.course_section_id = cs.id
+       AND schedule.deleted_at IS NULL
+       AND COALESCE(schedule.is_active, 1) = 1
+      LEFT JOIN rooms room ON room.id = schedule.room_id
       WHERE cs.deleted_at IS NULL
         AND COALESCE(cs.is_active, 1) = 1
         AND LOWER(COALESCE(cs.status, '')) = 'open'
         AND (cs.registration_start IS NULL OR cs.registration_start <= GETDATE())
         AND (cs.registration_end IS NULL OR cs.registration_end >= GETDATE())
-      GROUP BY cs.id, cs.code, cs.name, c.name, c.credits, cs.max_students
       ORDER BY cs.code
     `);
+    const sections = new Map<string, {
+      id: string;
+      code: string;
+      name: string;
+      courseCode: string | null;
+      courseName: string | null;
+      credits: number | null;
+      maxStudents: number | null;
+      enrolled: number;
+      semesterCode: string | null;
+      semesterName: string | null;
+      schoolYearCode: string | null;
+      schoolYearName: string | null;
+      lecturers: Array<{ id: string; code: string | null; name: string | null }>;
+      schedules: Array<{
+        id: string;
+        weekday: number | null;
+        startTime: string | null;
+        endTime: string | null;
+        scheduleType: string | null;
+        roomCode: string | null;
+        roomName: string | null;
+      }>;
+    }>();
+    for (const row of rows) {
+      let section = sections.get(row.id);
+      if (!section) {
+        section = {
+          id: row.id,
+          code: row.code,
+          name: row.name,
+          courseCode: row.courseCode,
+          courseName: row.courseName,
+          credits: row.credits === null ? null : Number(row.credits),
+          maxStudents: row.maxStudents,
+          enrolled: Number(row.enrolled ?? 0),
+          semesterCode: row.semesterCode,
+          semesterName: row.semesterName,
+          schoolYearCode: row.schoolYearCode,
+          schoolYearName: row.schoolYearName,
+          lecturers: [],
+          schedules: [],
+        };
+        sections.set(row.id, section);
+      }
+      if (row.lecturerId && !section.lecturers.some((item) => item.id === row.lecturerId)) {
+        section.lecturers.push({
+          id: row.lecturerId,
+          code: row.lecturerCode,
+          name: row.lecturerName,
+        });
+      }
+      if (row.scheduleId && !section.schedules.some((item) => item.id === row.scheduleId)) {
+        section.schedules.push({
+          id: row.scheduleId,
+          weekday: row.weekday,
+          startTime: row.startTime,
+          endTime: row.endTime,
+          scheduleType: row.scheduleType,
+          roomCode: row.roomCode,
+          roomName: row.roomName,
+        });
+      }
+    }
+    return [...sections.values()];
+  }
+
+  async studentDashboard(user: AuthUser) {
+    const student = await this.requireStudent(user);
+    const [openSections, registrations, summary, upcomingSchedule] =
+      await Promise.all([
+        this.openSections(),
+        this.registrationRows('r.student_id = @studentId', {
+          studentId: student.id,
+        }),
+        this.database.query<{
+          currentSemesterCredits: number | string;
+          unreadNotifications: number | string;
+        }>(
+          `SELECT
+             COALESCE((
+               SELECT SUM(course.credits)
+               FROM course_registrations registration
+               JOIN course_sections section ON section.id = registration.course_section_id
+               JOIN courses course ON course.id = section.course_id
+               JOIN semesters semester ON semester.id = section.semester_id
+               WHERE registration.student_id = @studentId
+                 AND registration.deleted_at IS NULL
+                 AND registration.is_active_registration = 1
+                 AND registration.status IN ('REGISTERED', 'CONFIRMED')
+                 AND semester.start_date <= CAST(GETDATE() AS date)
+                 AND semester.end_date >= CAST(GETDATE() AS date)
+             ), 0) AS currentSemesterCredits,
+             (SELECT COUNT(*)
+              FROM notifications
+              WHERE user_id = @userId AND read_at IS NULL) AS unreadNotifications`,
+          { studentId: student.id, userId: user.id },
+        ),
+        this.studentTimetableFor(student.id, 5),
+      ]);
+    const activeRegistrations = registrations.filter((registration) =>
+      ['REGISTERED', 'CONFIRMED', 'STUDYING'].includes(
+        registration.status.toUpperCase(),
+      ),
+    );
+    return {
+      openSectionsCount: openSections.length,
+      registeredSectionsCount: activeRegistrations.length,
+      currentSemesterCredits: Number(summary[0]?.currentSemesterCredits ?? 0),
+      unreadNotifications: Number(summary[0]?.unreadNotifications ?? 0),
+      registrations: activeRegistrations.slice(0, 5),
+      upcomingSchedule,
+    };
+  }
+
+  async studentTimetable(user: AuthUser) {
+    const student = await this.requireStudent(user);
+    return this.studentTimetableFor(student.id);
+  }
+
+  private async studentTimetableFor(studentId: string, limit?: number) {
+    const rows = await this.database.query<StudentScheduleRow>(
+      `SELECT schedule.id,
+              section.id AS courseSectionId,
+              course.code AS courseCode,
+              course.name AS courseName,
+              section.code AS sectionCode,
+              semester.code AS semesterCode,
+              semester.name AS semesterName,
+              schoolYear.name AS schoolYearName,
+              schedule.weekday,
+              CONVERT(varchar(8), schedule.start_time, 108) AS startTime,
+              CONVERT(varchar(8), schedule.end_time, 108) AS endTime,
+              schedule.schedule_type AS scheduleType,
+              room.room_code AS roomCode,
+              room.room_name AS roomName,
+              lecturer.lecturer_code AS lecturerCode,
+              employee.full_name AS lecturerName
+       FROM course_registrations registration
+       JOIN course_sections section ON section.id = registration.course_section_id
+       JOIN courses course ON course.id = section.course_id
+       LEFT JOIN semesters semester ON semester.id = section.semester_id
+       LEFT JOIN school_years schoolYear ON schoolYear.id = semester.school_year_id
+       JOIN course_section_schedules schedule
+         ON schedule.course_section_id = section.id
+        AND schedule.deleted_at IS NULL
+        AND COALESCE(schedule.is_active, 1) = 1
+       LEFT JOIN rooms room ON room.id = schedule.room_id
+       LEFT JOIN lecturer_course_sections assignment
+         ON assignment.course_section_id = section.id
+        AND assignment.deleted_at IS NULL
+        AND COALESCE(assignment.is_active, 1) = 1
+       LEFT JOIN lecturers lecturer ON lecturer.id = assignment.lecturer_id
+       LEFT JOIN employees employee ON employee.id = lecturer.id
+       WHERE registration.student_id = @studentId
+         AND registration.deleted_at IS NULL
+         AND registration.is_active_registration = 1
+         AND registration.status IN ('REGISTERED', 'CONFIRMED', 'STUDYING')
+         AND section.deleted_at IS NULL
+         AND (schedule.effective_from IS NULL OR schedule.effective_from <= CAST(GETDATE() AS date))
+         AND (schedule.effective_to IS NULL OR schedule.effective_to >= CAST(GETDATE() AS date))
+       ORDER BY schedule.weekday, schedule.start_time`,
+      { studentId },
+    );
+    const today = new Date().getDay() || 7;
+    const sorted = rows.sort((a, b) => {
+      const daysA = (a.weekday - today + 7) % 7;
+      const daysB = (b.weekday - today + 7) % 7;
+      return daysA - daysB || a.startTime.localeCompare(b.startTime);
+    });
+    const scheduleMap = new Map<string, StudentScheduleRow & { lecturers: string[] }>();
+    for (const row of sorted) {
+      let schedule = scheduleMap.get(row.id);
+      if (!schedule) {
+        schedule = { ...row, lecturers: [] };
+        scheduleMap.set(row.id, schedule);
+      }
+      const lecturer = [row.lecturerCode, row.lecturerName].filter(Boolean).join(' — ');
+      if (lecturer && !schedule.lecturers.includes(lecturer)) {
+        schedule.lecturers.push(lecturer);
+      }
+    }
+    const result = [...scheduleMap.values()];
+    return limit === undefined ? result : result.slice(0, limit);
   }
 
   async myRegistrations(user: AuthUser) {
@@ -385,6 +650,34 @@ export class PortalService {
       );
   }
 
+  registrationsBySemester() {
+    return this.database.query(`
+      SELECT semester.id AS semesterId,
+             semester.code AS semesterCode,
+             semester.name AS semesterName,
+             schoolYear.code AS schoolYearCode,
+             schoolYear.name AS schoolYearName,
+             COUNT(registration.id) AS totalRegistrations,
+             COUNT(DISTINCT registration.student_id) AS registeredStudents
+      FROM semesters semester
+      LEFT JOIN school_years schoolYear
+        ON schoolYear.id = semester.school_year_id
+       AND schoolYear.deleted_at IS NULL
+      LEFT JOIN course_sections section
+        ON section.semester_id = semester.id
+       AND section.deleted_at IS NULL
+      LEFT JOIN course_registrations registration
+        ON registration.course_section_id = section.id
+       AND registration.deleted_at IS NULL
+       AND registration.is_active_registration = 1
+       AND registration.status IN ('REGISTERED', 'CONFIRMED')
+      WHERE semester.deleted_at IS NULL
+      GROUP BY semester.id, semester.code, semester.name,
+               schoolYear.code, schoolYear.name
+      ORDER BY schoolYear.code DESC, semester.code
+    `);
+  }
+
   private async requireStudent(user: AuthUser): Promise<StudentRow> {
     const students = await this.database.query<StudentRow>(
       `SELECT id, user_id AS userId
@@ -408,14 +701,19 @@ export class PortalService {
     transaction?: Transaction,
   ) {
     const query = `
-      SELECT r.id, r.registration_date AS registrationDate, r.status,
+      SELECT r.id, r.course_section_id AS courseSectionId,
+             r.registration_date AS registrationDate, r.status,
              s.code AS studentCode, s.full_name AS studentName,
              cs.code AS sectionCode, cs.name AS sectionName,
-             c.name AS courseName
+             c.code AS courseCode, c.name AS courseName, c.credits,
+             semester.code AS semesterCode, semester.name AS semesterName,
+             schoolYear.code AS schoolYearCode, schoolYear.name AS schoolYearName
       FROM course_registrations r
       JOIN students s ON s.id = r.student_id
       JOIN course_sections cs ON cs.id = r.course_section_id
       LEFT JOIN courses c ON c.id = cs.course_id
+      LEFT JOIN semesters semester ON semester.id = cs.semester_id
+      LEFT JOIN school_years schoolYear ON schoolYear.id = semester.school_year_id
       WHERE r.deleted_at IS NULL
         AND r.is_active = 1
         AND (${predicate})

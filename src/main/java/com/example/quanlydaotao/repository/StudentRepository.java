@@ -13,6 +13,8 @@ import com.example.quanlydaotao.entity.Student;
 
 public interface StudentRepository extends JpaRepository<Student, UUID> {
 
+    Optional<Student> findByUserIdAndDeletedAtIsNull(UUID userId);
+
     Optional<Student> findByCodeAndDeletedAtIsNull(String code);
 
     boolean existsByCodeAndDeletedAtIsNull(String code);

@@ -29,6 +29,18 @@ public class AcademicFormOptionsController {
             """);
     }
 
+    @GetMapping("/course-types")
+    public List<String> getCourseTypes() {
+        return jdbcTemplate.queryForList("""
+            SELECT DISTINCT course_type
+            FROM courses
+            WHERE deleted_at IS NULL
+              AND course_type IS NOT NULL
+              AND LTRIM(RTRIM(course_type)) <> ''
+            ORDER BY course_type
+            """, String.class);
+    }
+
     @GetMapping("/rooms")
     public List<Map<String, Object>> getRooms() {
         return jdbcTemplate.queryForList("""

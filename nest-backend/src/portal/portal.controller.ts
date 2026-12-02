@@ -35,6 +35,18 @@ export class PortalController {
     return this.portal.myRegistrations(user);
   }
 
+  @Get('student/dashboard')
+  @Roles('STUDENT')
+  studentDashboard(@CurrentUser() user: AuthUser) {
+    return this.portal.studentDashboard(user);
+  }
+
+  @Get('student/timetable')
+  @Roles('STUDENT')
+  studentTimetable(@CurrentUser() user: AuthUser) {
+    return this.portal.studentTimetable(user);
+  }
+
   @Post('course-registrations')
   @Roles('STUDENT')
   createRegistration(
@@ -70,11 +82,13 @@ export class PortalController {
   }
 
   @Get('notifications')
+  @Roles('STUDENT', 'LECTURER', 'ADMIN')
   notifications(@CurrentUser() user: AuthUser) {
     return this.portal.notifications(user);
   }
 
   @Patch('notifications/:id/read')
+  @Roles('STUDENT', 'LECTURER', 'ADMIN')
   markNotificationRead(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
@@ -98,5 +112,11 @@ export class PortalController {
   @Roles('ADMIN')
   registrationsBySection() {
     return this.portal.registrationsBySection();
+  }
+
+  @Get('reports/registrations-by-semester')
+  @Roles('ADMIN')
+  registrationsBySemester() {
+    return this.portal.registrationsBySemester();
   }
 }

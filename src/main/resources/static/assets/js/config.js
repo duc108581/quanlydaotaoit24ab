@@ -13,5 +13,7 @@ export const API_ENDPOINTS = {
     TRAINING_PROGRAMS: `${BASE_URL}/training-programs`,
     STUDENT_CLASSES: `${BASE_URL}/student-classes`,
     LECTURERS: `${BASE_URL}/lecturers`,
+    BUILDINGS: `${BASE_URL}/buildings`,
+    ROOMS: `${BASE_URL}/rooms`,
     ACADEMIC_FORM_OPTIONS: `${BASE_URL}/academic-form-options`,
 };

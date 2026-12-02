@@ -11,9 +11,30 @@ const resources = {
             { name: 'nameEn', label: 'Tên học phần tiếng Anh' },
             { name: 'departmentId', label: 'Khoa', type: 'lookup', lookup: 'departments', required: true },
             { name: 'credits', label: 'Số tín chỉ', type: 'number', min: 0 },
-            { name: 'courseType', label: 'Loại học phần', type: 'select', options: [['required', 'Bắt buộc'], ['elective', 'Tự chọn'], ['practical', 'Thực hành']] },
+            { name: 'courseType', label: 'Danh mục', type: 'select', options: [['required', 'Bắt buộc'], ['elective', 'Tự chọn'], ['practical', 'Thực hành'], ['GENERAL', 'Đại cương'], ['MAJOR', 'Chuyên ngành']] },
             { name: 'description', label: 'Mô tả', type: 'textarea', wide: true },
-            { name: 'isActive', label: 'Đang hoạt động', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
+        ]
+    },
+    buildings: {
+        title: 'Tòa nhà',
+        endpoint: API_ENDPOINTS.BUILDINGS,
+        columns: ['code', 'name', 'isActive'],
+        fields: [
+            { name: 'code', label: 'Mã tòa nhà', required: true },
+            { name: 'name', label: 'Tên tòa nhà', required: true },
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
+        ]
+    },
+    rooms: {
+        title: 'Phòng học',
+        endpoint: API_ENDPOINTS.ROOMS,
+        columns: ['roomCode', 'roomName', 'buildingId', 'isActive'],
+        fields: [
+            { name: 'roomCode', label: 'Mã phòng', required: true },
+            { name: 'roomName', label: 'Tên phòng', required: true },
+            { name: 'buildingId', label: 'Tòa nhà', type: 'lookup', lookup: 'buildings', required: true },
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     departments: {
@@ -25,7 +46,7 @@ const resources = {
             { name: 'name', label: 'Tên khoa', required: true },
             { name: 'establishedYear', label: 'Năm thành lập', type: 'number', min: 1, max: 32767 },
             { name: 'description', label: 'Mô tả', type: 'textarea', wide: true },
-            { name: 'isActive', label: 'Đang hoạt động', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     majors: {
@@ -39,7 +60,7 @@ const resources = {
             { name: 'effectiveDate', label: 'Ngày hiệu lực', type: 'date' },
             { name: 'expiryDate', label: 'Ngày hết hiệu lực', type: 'date' },
             { name: 'description', label: 'Mô tả', type: 'textarea', wide: true },
-            { name: 'isActive', label: 'Đang hoạt động', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     'training-programs': {
@@ -56,9 +77,9 @@ const resources = {
             { name: 'totalCredits', label: 'Tổng số tín chỉ', type: 'number', min: 0 },
             { name: 'effectiveDate', label: 'Ngày hiệu lực', type: 'date' },
             { name: 'expiryDate', label: 'Ngày hết hiệu lực', type: 'date' },
-            { name: 'status', label: 'Trạng thái', type: 'select', options: [['active', 'Đang áp dụng'], ['draft', 'Dự thảo'], ['closed', 'Đã kết thúc']] },
+            { name: 'status', label: 'Trạng thái', type: 'status' },
             { name: 'description', label: 'Mô tả', type: 'textarea', wide: true },
-            { name: 'isActive', label: 'Đang hoạt động', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     'student-classes': {
@@ -73,7 +94,7 @@ const resources = {
             { name: 'majorId', label: 'Ngành', type: 'lookup', lookup: 'majors', filterField: 'departmentId', filterProperty: 'departmentId', required: true },
             { name: 'trainingProgramId', label: 'Chương trình đào tạo', type: 'lookup', lookup: 'training-programs', filterField: 'majorId', filterProperty: 'majorId', required: true },
             { name: 'advisorId', label: 'Cố vấn học tập', type: 'lookup', lookup: 'lecturers' },
-            { name: 'isActive', label: 'Đang hoạt động', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     lecturers: {
@@ -89,7 +110,7 @@ const resources = {
             { name: 'gender', label: 'Giới tính', type: 'select', options: [['Nam', 'Nam'], ['Nữ', 'Nữ'], ['Khác', 'Khác']] },
             { name: 'dateOfBirth', label: 'Ngày sinh', type: 'date' },
             { name: 'hireDate', label: 'Ngày tuyển dụng', type: 'date' },
-            { name: 'isActive', label: 'Đang hoạt động', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     'academic-years': {
@@ -103,7 +124,7 @@ const resources = {
             { name: 'description', label: 'Mô tả', type: 'textarea', wide: true },
             { name: 'startDate', label: 'Ngày bắt đầu', type: 'date' },
             { name: 'endDate', label: 'Ngày kết thúc', type: 'date' },
-            { name: 'isActive', label: 'Đang hiệu lực', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     'school-years': {
@@ -117,7 +138,7 @@ const resources = {
             { name: 'note', label: 'Ghi chú', type: 'textarea' },
             { name: 'startDate', label: 'Ngày bắt đầu', type: 'date' },
             { name: 'endDate', label: 'Ngày kết thúc', type: 'date' },
-            { name: 'isActive', label: 'Đang hiệu lực', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     semesters: {
@@ -130,7 +151,7 @@ const resources = {
             { name: 'schoolYearId', label: 'Năm học', type: 'lookup', lookup: 'school-years', required: true },
             { name: 'startDate', label: 'Ngày bắt đầu', type: 'date' },
             { name: 'endDate', label: 'Ngày kết thúc', type: 'date' },
-            { name: 'isActive', label: 'Đang hiệu lực', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     'course-sections': {
@@ -146,11 +167,11 @@ const resources = {
             { name: 'maxStudents', label: 'Sĩ số tối đa', type: 'number', min: 1 },
             { name: 'minStudents', label: 'Sĩ số tối thiểu', type: 'number', min: 0 },
             { name: 'classType', label: 'Loại lớp', type: 'select', options: [['theory', 'Lý thuyết'], ['lab', 'Thực hành'], ['hybrid', 'Kết hợp'], ['repeat', 'Học lại']] },
-            { name: 'status', label: 'Trạng thái', type: 'select', options: [['DRAFT', 'Mới tạo, đang chuẩn bị'], ['OPEN', 'Đang mở đăng ký'], ['CLOSED', 'Đã đóng đăng ký'], ['COMPLETED', 'Đã kết thúc và hoàn thành'], ['CANCELLED', 'Lớp bị hủy']] },
+            { name: 'status', label: 'Trạng thái', type: 'status' },
             { name: 'registrationStart', label: 'Bắt đầu đăng ký', type: 'datetime-local' },
             { name: 'registrationEnd', label: 'Kết thúc đăng ký', type: 'datetime-local' },
             { name: 'note', label: 'Ghi chú', type: 'textarea', wide: true },
-            { name: 'isActive', label: 'Đang hiệu lực', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     },
     'lecturer-course-classes': {
@@ -161,7 +182,7 @@ const resources = {
             { name: 'lecturerId', label: 'Giảng viên', type: 'lookup', lookup: 'lecturers', required: true },
             { name: 'courseClassId', label: 'Lớp học phần', type: 'lookup', lookup: 'course-sections', required: true },
             { name: 'role', label: 'Vai trò', type: 'select', options: [['Giảng viên chính', 'Giảng viên chính'], ['Giảng viên phụ', 'Giảng viên phụ']] },
-            { name: 'isActive', label: 'Đang hiệu lực', type: 'checkbox' }
+            { name: 'isActive', label: 'Trạng thái hoạt động', type: 'active-state' }
         ]
     }
 };
@@ -178,6 +199,8 @@ const columnLabels = {
     courseId: 'Học phần',
     gradingScaleId: 'Thang điểm',
     roomId: 'Phòng học',
+    roomCode: 'Mã phòng',
+    roomName: 'Tên phòng',
     buildingId: 'Tòa nhà',
     departmentId: 'Khoa',
     majorId: 'Ngành',
@@ -277,6 +300,19 @@ const columnValueLabels = {
         assistant: 'Giảng viên phụ'
     }
 };
+
+function statusLabel(status) {
+    const labels = {
+        ACTIVE: 'Hoạt động',
+        INACTIVE: 'Không hoạt động',
+        DRAFT: 'Nháp',
+        OPEN: 'Đang mở đăng ký',
+        CLOSED: 'Đã đóng đăng ký',
+        COMPLETED: 'Đã hoàn thành',
+        CANCELLED: 'Đã hủy'
+    };
+    return labels[String(status).toUpperCase()] || String(status);
+}
 
 let activeKey = 'academic-years';
 let activeRecords = [];
@@ -549,15 +585,19 @@ async function openCourseSectionSchedules(section) {
                 </tbody></table></div>`;
 
             const openForm = (record = null) => {
+                const roomOptions = rooms.length
+                    ? `<option value="">-- Chọn phòng --</option>${rooms.map((room) => `<option value="${escapeHtml(room.id)}"${normalizeIdentifier(room.id) === normalizeIdentifier(record?.roomId) ? ' selected' : ''}>${escapeHtml([room.code, room.name].filter(Boolean).join(' — '))}</option>`).join('')}`
+                    : '<option value="" selected disabled>Không có phòng đang hoạt động</option>';
                 formHost.innerHTML = `
                     <form class="schedule-form">
                         <h3>${record ? 'Sửa lịch học' : 'Thêm lịch học'}</h3>
+                        <p class="text-secondary">Chọn thứ và nhập giờ bắt đầu/kết thúc. Lịch áp dụng theo khoảng hiệu lực bên dưới.</p>
                         <div class="schedule-fields">
                             <div class="field-group"><label class="form-label">Thứ</label><select class="form-select" name="weekday" required>${weekdays.slice(1).map((label, index) => `<option value="${index + 1}"${Number(record?.weekday) === index + 1 ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
                             <div class="field-group"><label class="form-label">Giờ bắt đầu</label><input class="form-control" name="startTime" type="time" required value="${escapeHtml(String(record?.startTime || '').slice(0, 5))}"></div>
                             <div class="field-group"><label class="form-label">Giờ kết thúc</label><input class="form-control" name="endTime" type="time" required value="${escapeHtml(String(record?.endTime || '').slice(0, 5))}"></div>
                             <div class="field-group"><label class="form-label">Hình thức</label><select class="form-select" name="scheduleType" required><option value="ONSITE"${record?.scheduleType === 'ONSITE' ? ' selected' : ''}>Tại lớp</option><option value="ONLINE"${record?.scheduleType === 'ONLINE' ? ' selected' : ''}>Trực tuyến</option><option value="UNASSIGNED"${record?.scheduleType === 'UNASSIGNED' ? ' selected' : ''}>Chưa xác định</option></select></div>
-                            <div class="field-group schedule-room-field"><label class="form-label">Phòng học</label><select class="form-select" name="roomId"><option value="">-- Chọn phòng --</option>${rooms.map((room) => `<option value="${escapeHtml(room.id)}"${normalizeIdentifier(room.id) === normalizeIdentifier(record?.roomId) ? ' selected' : ''}>${escapeHtml([room.code, room.name].filter(Boolean).join(' — '))}</option>`).join('')}</select></div>
+                            <div class="field-group schedule-room-field"><label class="form-label">Phòng học</label><select class="form-select" name="roomId">${roomOptions}</select>${rooms.length ? '' : '<small class="text-secondary">Chưa có phòng đang hoạt động trong danh sách. Lịch trực tuyến không cần chọn phòng.</small>'}</div>
                             <div class="field-group"><label class="form-label">Hiệu lực từ</label><input class="form-control" name="effectiveFrom" type="date" value="${escapeHtml(record?.effectiveFrom || '')}"></div>
                             <div class="field-group"><label class="form-label">Hiệu lực đến</label><input class="form-control" name="effectiveTo" type="date" value="${escapeHtml(record?.effectiveTo || '')}"></div>
                         </div>
@@ -640,7 +680,37 @@ async function openDialog(record = null) {
     try {
         const lookups = [...new Set(resource.fields.filter((field) => field.lookup).map((field) => field.lookup))];
         await Promise.all(lookups.map(loadLookup));
-        elements.dialogFields.innerHTML = resource.fields.map((field) => renderField(field, record)).join('');
+        let formFields = resource.fields;
+        if (activeKey === 'courses') {
+            const storedTypes = await fetchJson(`${API_ENDPOINTS.ACADEMIC_FORM_OPTIONS}/course-types`);
+            const typeField = resource.fields.find((field) => field.name === 'courseType');
+            const typeOptions = new Map(typeField.options);
+            storedTypes.forEach((value) => {
+                if (!typeOptions.has(value)) typeOptions.set(value, value);
+            });
+            formFields = resource.fields.map((field) => field.name === 'courseType'
+                ? { ...field, options: [...typeOptions.entries()] }
+                : field);
+        } else if (['training-programs', 'course-sections'].includes(activeKey)) {
+            formFields = resource.fields.map((field) => {
+                if (field.type !== 'status') return field;
+                const values = activeKey === 'course-sections'
+                    ? (record
+                        ? ['DRAFT', 'OPEN', 'CLOSED', 'COMPLETED', 'CANCELLED']
+                        : ['DRAFT'])
+                    : [...new Set([
+                        ...activeRecords.map((item) => item.status).filter(Boolean),
+                        record?.status,
+                        'ACTIVE',
+                        'INACTIVE'
+                    ].filter(Boolean).map(String))];
+                return {
+                    ...field,
+                    options: values.map((value) => [value, statusLabel(value)])
+                };
+            });
+        }
+        elements.dialogFields.innerHTML = formFields.map((field) => renderField(field, record)).join('');
         setupDependentLookups(resource);
         elements.saveButton.disabled = false;
     } catch (error) {
@@ -664,16 +734,16 @@ function renderField(field, record) {
     const required = field.required ? ' required' : '';
     const wide = field.wide ? ' field-wide' : '';
 
-    if (field.type === 'checkbox') {
-        const checked = value == null ? true : Boolean(value);
-        return `<div class="form-check form-switch${wide} pt-2"><input class="form-check-input" type="checkbox" role="switch" id="${id}" name="${field.name}"${checked ? ' checked' : ''}><label class="form-check-label" for="${id}">${escapeHtml(field.label)}</label></div>`;
+    if (field.type === 'active-state') {
+        const selected = value === false ? 'false' : 'true';
+        return `<div class="field-group${wide}"><label class="form-label" for="${id}">${escapeHtml(field.label)}</label><select class="form-select" id="${id}" name="${field.name}"><option value="true"${selected === 'true' ? ' selected' : ''}>Hoạt động</option><option value="false"${selected === 'false' ? ' selected' : ''}>Không hoạt động</option></select></div>`;
     }
     if (field.type === 'textarea') {
         return `<div class="field-group${wide}"><label class="form-label" for="${id}">${escapeHtml(field.label)}</label><textarea class="form-control" id="${id}" name="${field.name}" rows="2" maxlength="255" placeholder="${escapeHtml(field.placeholder || '')}">${escapeHtml(value || '')}</textarea></div>`;
     }
 
     let input;
-    if (field.type === 'select' || field.type === 'lookup') {
+    if (field.type === 'select' || field.type === 'lookup' || field.type === 'status') {
         const lookupItems = field.type === 'lookup'
             ? (lookupData.get(field.lookup) || []).filter(item => {
                 if (!field.filterField) return true;
@@ -689,7 +759,11 @@ function renderField(field, record) {
                 [item.code || item.lecturerCode || item.studentCode, item.name || item.fullName || item.roomName].filter(Boolean).join(' — ') || item.id
             ])
             : field.options;
-        input = `<select class="form-select" id="${id}" name="${field.name}"${required}><option value="">-- Chọn ${escapeHtml(field.label.toLocaleLowerCase('vi'))} --</option>${options.map(([optionValue, label]) => `<option value="${escapeHtml(optionValue)}"${String(value ?? '') === String(optionValue) ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>`;
+        const defaultValue = field.type === 'status'
+            ? activeKey === 'course-sections' ? 'DRAFT' : 'ACTIVE'
+            : '';
+        const selectedValue = value ?? defaultValue;
+        input = `<select class="form-select" id="${id}" name="${field.name}"${required}><option value="">-- Chọn ${escapeHtml(field.label.toLocaleLowerCase('vi'))} --</option>${options.map(([optionValue, label]) => `<option value="${escapeHtml(optionValue)}"${String(selectedValue) === String(optionValue) ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>`;
     } else {
         const type = field.type || 'text';
         const fieldValue = value == null ? '' : type === 'datetime-local' ? String(value).slice(0, 16) : value;
@@ -731,8 +805,8 @@ async function saveRecord(event) {
 
     for (const field of resource.fields) {
         const input = elements.form.elements.namedItem(field.name);
-        if (field.type === 'checkbox') {
-            payload[field.name] = input.checked;
+        if (field.type === 'active-state') {
+            payload[field.name] = input.value === 'true';
         } else if (input.value !== '') {
             payload[field.name] = field.type === 'number' ? Number(input.value) : input.value;
         } else {

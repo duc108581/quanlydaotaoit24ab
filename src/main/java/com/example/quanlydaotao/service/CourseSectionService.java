@@ -19,6 +19,7 @@ public class CourseSectionService extends AbstractCrudService<CourseSection> {
 
     private final SemesterRepository semesterRepository;
     private final CourseRepository courseRepository;
+    private final CourseSectionRepository courseSectionRepository;
     private final LecturerCourseClassRepository lecturerAssignments;
     private final JdbcTemplate jdbcTemplate;
 
@@ -29,6 +30,7 @@ public class CourseSectionService extends AbstractCrudService<CourseSection> {
             LecturerCourseClassRepository lecturerAssignments,
             JdbcTemplate jdbcTemplate) {
         super(repository);
+        this.courseSectionRepository = repository;
         this.semesterRepository = semesterRepository;
         this.courseRepository = courseRepository;
         this.lecturerAssignments = lecturerAssignments;
@@ -38,7 +40,7 @@ public class CourseSectionService extends AbstractCrudService<CourseSection> {
     @Override
     @Transactional
     public CourseSection create(CourseSection section) {
-        validate(section);
+        validate(section, null);
         return super.create(section);
     }
 
@@ -46,11 +48,27 @@ public class CourseSectionService extends AbstractCrudService<CourseSection> {
     @Transactional
     public CourseSection update(UUID id, CourseSection section) {
         section.setId(id);
-        validate(section);
+        validate(section, id);
         return super.update(id, section);
     }
 
-    private void validate(CourseSection section) {
+    private void validate(CourseSection section, UUID currentId) {
+        section.setCode(section.getCode() == null || section.getCode().isBlank()
+                ? null : section.getCode().trim());
+        section.setName(section.getName() == null || section.getName().isBlank()
+                ? null : section.getName().trim());
+        if (section.getCode() == null || section.getName() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã lớp và tên lớp học phần là bắt buộc");
+        }
+        if (section.getCode().length() > 100 || section.getName().length() > 255) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã lớp hoặc tên lớp vượt quá độ dài cho phép");
+        }
+        boolean duplicateCode = currentId == null
+                ? courseSectionRepository.existsByCode(section.getCode())
+                : courseSectionRepository.existsByCodeAndIdNot(section.getCode(), currentId);
+        if (duplicateCode) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Mã lớp học phần đã tồn tại");
+        }
         if (section.getStatus() == null || section.getStatus().isBlank()) {
             section.setStatus("DRAFT");
         } else {

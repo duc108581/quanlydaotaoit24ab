@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -40,6 +41,30 @@ public class LecturerService extends AbstractCrudService<Lecturer> {
         this.employeeRepository = employeeRepository;
         this.jdbcTemplate = jdbcTemplate;
         this.accountProvisioningService = accountProvisioningService;
+    }
+
+    public List<Map<String, Object>> availableEmployees() {
+        return jdbcTemplate.queryForList("""
+                SELECT employee.id,
+                       employee.employee_code AS employeeCode,
+                       employee.full_name AS fullName,
+                       employee.department_id AS departmentId,
+                       department.code AS departmentCode,
+                       department.name AS departmentName,
+                       CASE WHEN employee.user_id IS NULL THEN 0 ELSE 1 END AS hasUserAccount
+                FROM employees employee
+                JOIN departments department ON department.id = employee.department_id
+                WHERE employee.deleted_at IS NULL
+                  AND (employee.is_active = 1 OR employee.is_active IS NULL)
+                  AND department.deleted_at IS NULL
+                  AND (department.is_active = 1 OR department.is_active IS NULL)
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM lecturers lecturer
+                      WHERE lecturer.id = employee.id
+                  )
+                ORDER BY employee.employee_code
+                """);
     }
 
     @Override
@@ -105,25 +130,48 @@ public class LecturerService extends AbstractCrudService<Lecturer> {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.SERIALIZABLE)
     public Lecturer create(Lecturer lecturer) {
-        validate(lecturer, null);
-        if (lecturer.getUserId() == null) {
-            lecturer.setUserId(accountProvisioningService.createAccount(
-                    lecturer.getLecturerCode(), lecturer.getFullName(), lecturer.getEmail(),
-                    lecturer.getInitialPassword(), List.of("LECTURER")));
+        if (lecturer.getEmployeeId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phải chọn nhân viên có sẵn");
         }
-        validateActiveLecturerAccount(lecturer.getUserId());
+        Employee employee = employeeRepository.findByIdAndDeletedAtIsNullForUpdate(lecturer.getEmployeeId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhân viên"));
+        if (Boolean.FALSE.equals(employee.getIsActive())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nhân viên đã ngừng hoạt động");
+        }
+        if (repository.existsById(employee.getId())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Nhân viên này đã có hồ sơ giảng viên");
+        }
+
+        lecturer.setDepartmentId(employee.getDepartmentId());
+        lecturer.setFullName(employee.getFullName());
+        lecturer.setGender(employee.getGender());
+        lecturer.setDateOfBirth(employee.getDateOfBirth());
+        lecturer.setEmail(employee.getEmail());
+        lecturer.setPhone(employee.getPhone());
+        lecturer.setPositionId(employee.getPositionId());
+        lecturer.setHireDate(employee.getHireDate());
+        validate(lecturer, null);
+        if (employee.getUserId() == null) {
+            employee.setUserId(accountProvisioningService.createAccount(
+                    lecturer.getLecturerCode(), employee.getFullName(), employee.getEmail(),
+                    lecturer.getInitialPassword(), List.of("LECTURER")));
+        } else {
+            validateActiveLecturerAccount(employee.getUserId());
+        }
+        lecturer.setUserId(employee.getUserId());
         lecturer.setInitialPassword(null);
-        Employee employee = toEmployee(lecturer);
-        Employee savedEmployee = employeeRepository.save(employee);
+        employeeRepository.save(employee);
         accountProvisioningService.updateAccountEmail(lecturer.getUserId(), lecturer.getEmail());
         LocalDateTime now = LocalDateTime.now();
         jdbcTemplate.update("""
                 INSERT INTO lecturers (id, lecturer_code, created_at, updated_at, is_active)
                 VALUES (?, ?, ?, ?, 1)
-                """, savedEmployee.getId(), lecturer.getLecturerCode(), now, now);
-        lecturer.setId(savedEmployee.getId());
+                """, employee.getId(), lecturer.getLecturerCode(), now, now);
+        lecturer.setId(employee.getId());
+        lecturer.setEmployeeId(employee.getId());
         lecturer.setCreatedAt(now);
         lecturer.setUpdatedAt(now);
         lecturer.setIsActive(true);
@@ -131,7 +179,7 @@ public class LecturerService extends AbstractCrudService<Lecturer> {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.SERIALIZABLE)
     public Lecturer update(UUID id, Lecturer lecturer) {
         Lecturer existing = get(id);
         lecturer.setInitialPassword(null);
@@ -194,9 +242,8 @@ public class LecturerService extends AbstractCrudService<Lecturer> {
                 .filter(item -> !Boolean.FALSE.equals(item.getIsActive()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoa không tồn tại hoặc đã ngừng hoạt động"));
         boolean duplicateCode = currentId == null
-                ? repository.existsByLecturerCodeAndDeletedAtIsNull(lecturer.getLecturerCode())
-                : repository.existsByLecturerCodeAndDeletedAtIsNullAndIdNot(
-                        lecturer.getLecturerCode(), currentId);
+                ? repository.existsByLecturerCode(lecturer.getLecturerCode())
+                : repository.existsByLecturerCodeAndIdNot(lecturer.getLecturerCode(), currentId);
         if (duplicateCode) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Mã giảng viên đã tồn tại");
         }
@@ -204,10 +251,9 @@ public class LecturerService extends AbstractCrudService<Lecturer> {
             if (!lecturer.getEmail().matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email giảng viên không hợp lệ");
             }
-            boolean duplicateEmail = currentId == null
-                    ? employeeRepository.existsByEmailAndDeletedAtIsNull(lecturer.getEmail())
-                    : employeeRepository.existsByEmailAndDeletedAtIsNullAndIdNot(
-                            lecturer.getEmail(), currentId);
+            UUID employeeId = currentId == null ? lecturer.getEmployeeId() : currentId;
+            boolean duplicateEmail = employeeRepository.existsByEmailAndDeletedAtIsNullAndIdNot(
+                    lecturer.getEmail(), employeeId);
             if (duplicateEmail) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Email giảng viên đã được sử dụng");
             }
@@ -249,17 +295,8 @@ public class LecturerService extends AbstractCrudService<Lecturer> {
         }
     }
 
-    private Employee toEmployee(Lecturer lecturer) {
-        Employee employee = new Employee();
-        copyEmployeeFields(lecturer, employee);
-        employee.setEmployeeCode(lecturer.getLecturerCode());
-        employee.setCreatedAt(LocalDateTime.now());
-        return employee;
-    }
-
     private void copyEmployeeFields(Lecturer lecturer, Employee employee) {
         employee.setUserId(lecturer.getUserId());
-        employee.setEmployeeCode(lecturer.getLecturerCode());
         employee.setFullName(lecturer.getFullName());
         employee.setGender(lecturer.getGender());
         employee.setDateOfBirth(lecturer.getDateOfBirth());
@@ -271,6 +308,7 @@ public class LecturerService extends AbstractCrudService<Lecturer> {
     }
 
     private Lecturer hydrate(Lecturer lecturer) {
+        lecturer.setEmployeeId(lecturer.getId());
         employeeRepository.findByIdAndDeletedAtIsNull(lecturer.getId()).ifPresent(employee -> {
             lecturer.setUserId(employee.getUserId());
             lecturer.setFullName(employee.getFullName());

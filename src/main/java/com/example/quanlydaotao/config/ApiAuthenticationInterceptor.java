@@ -45,8 +45,14 @@ public class ApiAuthenticationInterceptor implements HandlerInterceptor {
             response.getWriter().write("{\"message\":\"Vui lòng đăng nhập bằng access token hợp lệ.\"}");
             return false;
         }
-        boolean adminRequired = !"/api/auth/me".equals(path);
-        if (adminRequired && !user.roles().contains("ADMIN")) {
+        boolean permitted = "/api/auth/me".equals(path)
+                || user.roles().contains("ADMIN")
+                || (!user.roles().contains("STAFF")
+                        && "/api/students/me".equals(path) && user.roles().contains("STUDENT"))
+                || (!user.roles().contains("STAFF")
+                        && path.startsWith("/api/lecturer-portal/")
+                        && user.roles().contains("LECTURER"));
+        if (!permitted) {
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             response.getWriter().write("{\"message\":\"Bạn không có quyền thực hiện thao tác này.\"}");

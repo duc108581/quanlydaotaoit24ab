@@ -12,6 +12,10 @@ import com.example.quanlydaotao.entity.CourseSection;
 
 public interface CourseSectionRepository extends SoftDeleteRepository<CourseSection> {
 
+    boolean existsByCode(String code);
+
+    boolean existsByCodeAndIdNot(String code, UUID id);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT section FROM CourseSection section WHERE section.id = :id AND section.deletedAt IS NULL")
     Optional<CourseSection> findByIdForUpdate(@Param("id") UUID id);

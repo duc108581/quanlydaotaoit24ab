@@ -22,6 +22,11 @@ public class LecturerController extends AbstractCrudController<Lecturer> {
         this.service = service;
     }
 
+    @GetMapping("/available-employees")
+    public List<Map<String, Object>> availableEmployees() {
+        return service.availableEmployees();
+    }
+
     @GetMapping("/{id}/teaching")
     public List<Map<String, Object>> teachingAssignments(@PathVariable UUID id) {
         return service.teachingAssignments(id);

@@ -13,10 +13,14 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.example.quanlydaotao.entity.Student;
 import com.example.quanlydaotao.service.StudentService;
+import com.example.quanlydaotao.service.JwtTokenService.AuthenticatedUser;
 
 @RestController
 @RequestMapping("/api/students")
@@ -40,6 +44,20 @@ public class StudentController {
         return studentService.getById(id);
     }
 
+    @GetMapping("/me")
+    public Student getMyProfile(@RequestAttribute("authenticatedUser") AuthenticatedUser user) {
+        requireStudentRole(user);
+        return studentService.getMyProfile(UUID.fromString(user.id()));
+    }
+
+    @PutMapping("/me")
+    public Student updateMyProfile(
+            @RequestAttribute("authenticatedUser") AuthenticatedUser user,
+            @RequestBody Student changes) {
+        requireStudentRole(user);
+        return studentService.updateMyProfile(UUID.fromString(user.id()), changes);
+    }
+
     @PostMapping
     public Student createStudent(@RequestBody Student student) {
         return studentService.save(student);
@@ -55,5 +73,11 @@ public class StudentController {
     @DeleteMapping("/{id}")
     public void deleteStudent(@PathVariable UUID id) {
         studentService.delete(id);
+    }
+
+    private void requireStudentRole(AuthenticatedUser user) {
+        if (!user.roles().contains("STUDENT")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chỉ sinh viên mới được truy cập hồ sơ cá nhân");
+        }
     }
 }

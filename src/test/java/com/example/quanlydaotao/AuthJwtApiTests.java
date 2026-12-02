@@ -144,6 +144,9 @@ class AuthJwtApiTests {
 
         assertEquals(401, send("/api/students", "GET", null, null).statusCode());
         assertEquals(403, send("/api/students", "GET", "Bearer " + accessToken, null).statusCode());
+        assertEquals(404, send("/api/students/me", "GET", "Bearer " + accessToken, null).statusCode());
+        assertEquals(403, send(
+                "/api/lecturer-portal/dashboard", "GET", "Bearer " + accessToken, null).statusCode());
 
         HttpResponse<String> refreshResponse = send("/api/auth/refresh", "POST", null, """
                 {"refreshToken":"%s"}

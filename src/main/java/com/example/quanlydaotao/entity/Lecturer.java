@@ -34,6 +34,9 @@ public class Lecturer extends AuditedEntity {
     private UUID userId;
 
     @Transient
+    private UUID employeeId;
+
+    @Transient
     private UUID departmentId;
 
     @Transient
@@ -63,6 +66,8 @@ public class Lecturer extends AuditedEntity {
     public void setPhone(String phone) { this.phone = phone; }
     public UUID getUserId() { return userId; }
     public void setUserId(UUID userId) { this.userId = userId; }
+    public UUID getEmployeeId() { return employeeId; }
+    public void setEmployeeId(UUID employeeId) { this.employeeId = employeeId; }
     public UUID getDepartmentId() { return departmentId; }
     public void setDepartmentId(UUID departmentId) { this.departmentId = departmentId; }
     public UUID getPositionId() { return positionId; }

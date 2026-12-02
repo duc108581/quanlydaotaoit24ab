@@ -154,6 +154,8 @@ class AcademicManagementApiTests {
                 "/api/student-form-options/majors",
                 "/api/student-form-options/training-programs",
                 "/api/student-form-options/statuses",
+                "/api/buildings",
+                "/api/rooms",
                 "/api/academic-form-options/courses",
                 "/api/academic-form-options/rooms",
                 "/api/academic-form-options/buildings",
@@ -161,6 +163,38 @@ class AcademicManagementApiTests {
                 "/v3/api-docs")) {
             HttpResponse<String> response = send("http://localhost:" + port + path, "GET", null);
             assertEquals(200, response.statusCode(), () -> "GET " + path + " failed: " + response.body());
+        }
+    }
+
+    @Test
+    void roomsCanBeManagedAndAreAvailableForSchedules() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        List<String> cleanupUrls = new ArrayList<>();
+        try {
+            String buildingId = create("/api/buildings", """
+                    {"code":"BLD-%s","name":"Test building"}
+                    """.formatted(suffix), cleanupUrls);
+            String roomId = create("/api/rooms", """
+                    {"roomCode":"ROOM-%s","roomName":"Test room","buildingId":"%s"}
+                    """.formatted(suffix, buildingId), cleanupUrls);
+
+            HttpResponse<String> availableRooms = send(
+                    "http://localhost:" + port + "/api/academic-form-options/rooms", "GET", null);
+            assertEquals(200, availableRooms.statusCode(), availableRooms.body());
+            assertTrue(containsId(availableRooms.body(), roomId), availableRooms.body());
+            assertTrue(availableRooms.body().contains("ROOM-" + suffix.toUpperCase(java.util.Locale.ROOT)),
+                    availableRooms.body());
+
+            HttpResponse<String> duplicateRoom = send(
+                    "http://localhost:" + port + "/api/rooms", "POST", """
+                    {"roomCode":"ROOM-%s","roomName":"Duplicate room","buildingId":"%s"}
+                    """.formatted(suffix, buildingId));
+            assertEquals(409, duplicateRoom.statusCode(), duplicateRoom.body());
+            assertTrue(duplicateRoom.body().contains("Mã phòng đã tồn tại"), duplicateRoom.body());
+        } finally {
+            for (int i = cleanupUrls.size() - 1; i >= 0; i--) {
+                send(cleanupUrls.get(i), "DELETE", null);
+            }
         }
     }
 
@@ -382,9 +416,17 @@ class AcademicManagementApiTests {
                     {"code":"CLASS-SEED-%s","name":"Seed student class","academicYearId":"%s","departmentId":"%s","majorId":"%s","trainingProgramId":"%s"}
                     """.formatted(suffix, academicYearId, departmentId, majorId, trainingProgramId), cleanupUrls);
             String lecturerEmail = "lecturer-" + suffix + "@example.test";
+            UUID lecturerEmployeeId = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO employees
+                        (id, employee_code, full_name, email, department_id, created_at, is_active)
+                    VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 1)
+                    """, lecturerEmployeeId, "EMP-SEED-" + suffix, "Seed Lecturer",
+                    lecturerEmail, UUID.fromString(departmentId));
             lecturerId = create("/api/lecturers", """
-                    {"lecturerCode":"GV-SEED-%s","fullName":"Seed Lecturer","email":"%s","departmentId":"%s","initialPassword":"initial-password-123"}
-                    """.formatted(suffix, lecturerEmail, departmentId), cleanupUrls);
+                    {"employeeId":"%s","lecturerCode":"GV-SEED-%s","initialPassword":"initial-password-123"}
+                    """.formatted(lecturerEmployeeId, suffix), cleanupUrls);
+            assertEquals(lecturerEmployeeId.toString(), lecturerId);
             UUID lecturerUserId = jdbcTemplate.queryForObject(
                     "SELECT user_id FROM employees WHERE id = ?", UUID.class, UUID.fromString(lecturerId));
             assertEquals(lecturerEmail, jdbcTemplate.queryForObject(
@@ -432,6 +474,22 @@ class AcademicManagementApiTests {
             courseSectionId = create("/api/course-sections", """
                     {"code":"SEED-%s","name":"Seed section","courseId":"%s","semesterId":"%s","gradingScaleId":"%s","status":"DRAFT"}
                     """.formatted(suffix, courseId, semesterId, gradingScaleId), cleanupUrls);
+            HttpResponse<String> duplicateSectionCode = send(
+                    "http://localhost:" + port + "/api/course-sections", "POST", """
+                    {"code":"SEED-%s","name":"Duplicate section","courseId":"%s","semesterId":"%s","gradingScaleId":"%s","status":"DRAFT"}
+                    """.formatted(suffix, courseId, semesterId, gradingScaleId));
+            assertEquals(409, duplicateSectionCode.statusCode(), duplicateSectionCode.body());
+            assertTrue(duplicateSectionCode.body().contains("Mã lớp học phần đã tồn tại"),
+                    duplicateSectionCode.body());
+
+            HttpResponse<String> missingLecturer = send(
+                    "http://localhost:" + port + "/api/course-sections/" + courseSectionId, "PUT", """
+                    {"code":"SEED-%s","name":"Seed section","courseId":"%s","semesterId":"%s","gradingScaleId":"%s","status":"OPEN"}
+                    """.formatted(suffix, courseId, semesterId, gradingScaleId));
+            assertEquals(409, missingLecturer.statusCode(), missingLecturer.body());
+            assertTrue(missingLecturer.body().contains("chưa phân công giảng viên"),
+                    missingLecturer.body());
+
             String assignmentId = create("/api/lecturer-course-classes", """
                     {"lecturerId":"%s","courseSectionId":"%s","role":"PRIMARY"}
                     """.formatted(lecturerId, courseSectionId), cleanupUrls);
@@ -447,6 +505,8 @@ class AcademicManagementApiTests {
                     {"code":"SEED-%s","name":"Seed section","courseId":"%s","semesterId":"%s","gradingScaleId":"%s","status":"OPEN"}
                     """.formatted(suffix, courseId, semesterId, gradingScaleId));
             assertEquals(409, inactiveScaleOpen.statusCode());
+            assertTrue(inactiveScaleOpen.body().contains("thang điểm chưa hoạt động"),
+                    inactiveScaleOpen.body());
             jdbcTemplate.update(
                     "UPDATE grading_scales SET scale_status = 'ACTIVE' WHERE id = ?", gradingScaleId);
             String studentCode = "SV" + (10_000_000 + Math.floorMod(suffix.hashCode(), 90_000_000));
@@ -510,7 +570,6 @@ class AcademicManagementApiTests {
                     "/api/training-programs",
                     "/api/academic-years",
                     "/api/student-classes",
-                    "/api/lecturers",
                     "/api/school-years",
                     "/api/semesters",
                     "/api/course-sections",
@@ -548,6 +607,7 @@ class AcademicManagementApiTests {
                 assertEquals(200, finalListResponse.statusCode());
                 assertFalse(containsId(finalListResponse.body(), id));
             }
+
             assertEquals(404, send(
                     "http://localhost:" + port + "/api/student-course-sections",
                     "POST",
@@ -564,6 +624,112 @@ class AcademicManagementApiTests {
             }
             if (templateStatusId != null) {
                 studentStatusRepository.deleteById(UUID.fromString(templateStatusId));
+            }
+        }
+    }
+
+    @Test
+    void lecturerCreationRequiresAnExistingUnassignedEmployee() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        List<String> cleanupUrls = new ArrayList<>();
+        String lecturerId = null;
+        UUID employeeId = UUID.randomUUID();
+        try {
+            String departmentId = create("/api/departments", """
+                    {"code":"DEP-LECT-%s","name":"Lecturer department"}
+                    """.formatted(suffix), cleanupUrls);
+            jdbcTemplate.update("""
+                    INSERT INTO employees
+                        (id, employee_code, full_name, email, department_id, created_at, is_active)
+                    VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 1)
+                    """, employeeId, "EMP-LECT-" + suffix, "Existing employee",
+                    "lecturer-" + suffix + "@example.test", UUID.fromString(departmentId));
+
+            HttpResponse<String> missingEmployee = send(
+                    "http://localhost:" + port + "/api/lecturers", "POST", """
+                    {"lecturerCode":"GV-%s","initialPassword":"initial-password-123"}
+                    """.formatted(suffix));
+            assertEquals(400, missingEmployee.statusCode(), missingEmployee.body());
+
+            HttpResponse<String> missingRecord = send(
+                    "http://localhost:" + port + "/api/lecturers", "POST", """
+                    {"employeeId":"%s","lecturerCode":"GV-MISSING-%s","initialPassword":"initial-password-123"}
+                    """.formatted(UUID.randomUUID(), suffix));
+            assertEquals(404, missingRecord.statusCode(), missingRecord.body());
+
+            HttpResponse<String> created = send(
+                    "http://localhost:" + port + "/api/lecturers", "POST", """
+                    {"employeeId":"%s","lecturerCode":"GV-%s","initialPassword":"initial-password-123"}
+                    """.formatted(employeeId, suffix));
+            assertEquals(201, created.statusCode(), created.body());
+            lecturerId = objectMapper.readTree(created.body()).path("id").asText();
+            assertEquals(employeeId.toString(), lecturerId);
+            assertEquals(1, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM employees WHERE id = ?", Integer.class, employeeId));
+            assertEquals(1, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM lecturers WHERE id = ?", Integer.class, employeeId));
+
+            assertFalse(containsId(send(
+                    "http://localhost:" + port + "/api/lecturers/available-employees", "GET", null).body(),
+                    employeeId.toString()));
+
+            HttpResponse<String> sameEmployee = send(
+                    "http://localhost:" + port + "/api/lecturers", "POST", """
+                    {"employeeId":"%s","lecturerCode":"GV-OTHER-%s","initialPassword":"initial-password-123"}
+                    """.formatted(employeeId, suffix));
+            assertEquals(409, sameEmployee.statusCode(), sameEmployee.body());
+
+            UUID anotherEmployeeId = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO employees
+                        (id, employee_code, full_name, department_id, created_at, is_active)
+                    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, 1)
+                    """, anotherEmployeeId, "EMP2-" + suffix, "Another employee",
+                    UUID.fromString(departmentId));
+            HttpResponse<String> duplicateCode = send(
+                    "http://localhost:" + port + "/api/lecturers", "POST", """
+                    {"employeeId":"%s","lecturerCode":"GV-%s","initialPassword":"initial-password-123"}
+                    """.formatted(anotherEmployeeId, suffix));
+            assertEquals(409, duplicateCode.statusCode(), duplicateCode.body());
+        } finally {
+            if (lecturerId != null) {
+                send("http://localhost:" + port + "/api/lecturers/" + lecturerId, "DELETE", null);
+            }
+            for (int i = cleanupUrls.size() - 1; i >= 0; i--) {
+                send(cleanupUrls.get(i), "DELETE", null);
+            }
+        }
+    }
+
+    @Test
+    void courseTypeSelectionIsPersistedByCourseApi() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        List<String> cleanupUrls = new ArrayList<>();
+        try {
+            String departmentId = create("/api/departments", """
+                    {"code":"DEP-COURSE-%s","name":"Course department"}
+                    """.formatted(suffix), cleanupUrls);
+            HttpResponse<String> created = send(
+                    "http://localhost:" + port + "/api/courses", "POST", """
+                    {"code":"COURSE-%s","name":"Course category test","departmentId":"%s","credits":3,"courseType":"elective"}
+                    """.formatted(suffix, departmentId));
+            assertEquals(201, created.statusCode(), created.body());
+            String courseId = objectMapper.readTree(created.body()).path("id").asText();
+            cleanupUrls.add("http://localhost:" + port + "/api/courses/" + courseId);
+            assertEquals("elective", objectMapper.readTree(created.body()).path("courseType").asText());
+            assertEquals("elective", jdbcTemplate.queryForObject(
+                    "SELECT course_type FROM courses WHERE id = ?", String.class, UUID.fromString(courseId)));
+            HttpResponse<String> courseTypeOptions = send(
+                    "http://localhost:" + port + "/api/academic-form-options/course-types", "GET", null);
+            assertEquals(200, courseTypeOptions.statusCode(), courseTypeOptions.body());
+            boolean containsSavedType = false;
+            for (JsonNode type : objectMapper.readTree(courseTypeOptions.body())) {
+                containsSavedType |= "elective".equals(type.asText());
+            }
+            assertTrue(containsSavedType, courseTypeOptions.body());
+        } finally {
+            for (int i = cleanupUrls.size() - 1; i >= 0; i--) {
+                send(cleanupUrls.get(i), "DELETE", null);
             }
         }
     }
@@ -635,9 +801,6 @@ class AcademicManagementApiTests {
             case "/api/student-classes" -> """
                     {"code":"CLASS-%s","name":"Test student class","academicYearId":"%s","departmentId":"%s","majorId":"%s","trainingProgramId":"%s","isActive":%s}
                     """.formatted(suffix, academicYearId, departmentId, majorId, trainingProgramId, isActive);
-            case "/api/lecturers" -> """
-                    {"lecturerCode":"GV-%s","fullName":"Test Lecturer","departmentId":"%s","initialPassword":"initial-password-123","isActive":%s}
-                    """.formatted(suffix, departmentId, isActive);
             case "/api/school-years" -> """
                     {"code":"SY-TEST-%s","name":"2025-2026","startDate":"2025-08-01","endDate":"2026-07-31","isActive":%s}
                     """.formatted(suffix, isActive);

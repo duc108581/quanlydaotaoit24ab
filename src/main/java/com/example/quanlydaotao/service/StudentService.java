@@ -87,6 +87,29 @@ public class StudentService {
         return hydrate(student);
     }
 
+    public Student getMyProfile(UUID userId) {
+        Student student = studentRepository.findByUserIdAndDeletedAtIsNull(userId)
+                .filter(item -> !Boolean.FALSE.equals(item.getIsActive()))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy hồ sơ sinh viên đang hoạt động"));
+        return hydrate(student);
+    }
+
+    @Transactional
+    public Student updateMyProfile(UUID userId, Student changes) {
+        Student current = getMyProfile(userId);
+        current.setEmail(changes.getEmail());
+        current.setPhone(changes.getPhone());
+        current.setDateOfBirth(changes.getDateOfBirth());
+        current.setGender(changes.getGender());
+        current.setPersonalIdentificationNumber(changes.getPersonalIdentificationNumber());
+        current.setDateOfIssue(changes.getDateOfIssue());
+        current.setCardPlace(changes.getCardPlace());
+        current.setAddress(changes.getAddress());
+        current.setCurrentAddress(changes.getCurrentAddress());
+        return save(current);
+    }
+
     @Transactional
     public Student save(Student student) {
         LocalDateTime now = LocalDateTime.now();
