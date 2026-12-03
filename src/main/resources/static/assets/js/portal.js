@@ -27,14 +27,12 @@ const adminMenu = [
 
 const studentMenu = [
     { id: 'student-dashboard', label: 'Dashboard', icon: 'bi-grid-1x2-fill' },
-    { id: 'open-sections', label: 'Lớp mở đăng ký', icon: 'bi-journal-check' },
-    { id: 'student-registration', label: 'Đăng ký học phần', icon: 'bi-plus-circle' },
+    { id: 'open-sections', label: 'Đăng ký học phần', icon: 'bi-journal-check' },
     { id: 'my-registrations', label: 'Đăng ký của tôi', icon: 'bi-card-checklist' },
     { id: 'student-timetable', label: 'Thời khóa biểu', icon: 'bi-calendar-week' },
     { id: 'student-results', label: 'Kết quả học tập', icon: 'bi-award' },
     { id: 'notifications', label: 'Thông báo', icon: 'bi-bell' },
-    { id: 'student-profile', label: 'Thông tin cá nhân', icon: 'bi-person-lines-fill' },
-    { id: 'logout', label: 'Đăng xuất', icon: 'bi-box-arrow-right' }
+    { id: 'student-profile', label: 'Thông tin cá nhân', icon: 'bi-person-lines-fill' }
 ];
 
 const lecturerMenu = [
@@ -45,8 +43,7 @@ const lecturerMenu = [
     { id: 'lecturer-grades', label: 'Quản lý điểm', icon: 'bi-pencil-square' },
     { id: 'lecturer-results', label: 'Kết quả học tập', icon: 'bi-award' },
     { id: 'lecturer-notifications', label: 'Thông báo', icon: 'bi-bell' },
-    { id: 'lecturer-profile', label: 'Thông tin cá nhân', icon: 'bi-person-lines-fill' },
-    { id: 'logout', label: 'Đăng xuất', icon: 'bi-box-arrow-right' }
+    { id: 'lecturer-profile', label: 'Thông tin cá nhân', icon: 'bi-person-lines-fill' }
 ];
 
 let activePortalMenu = [];
@@ -387,10 +384,6 @@ async function navigate(pageId) {
         portalContent.innerHTML = '<section class="panel-card"><div class="empty-state"><strong>Vai trò hiện tại không được phép mở trang này.</strong></div></section>';
         return;
     }
-    if (pageId === 'logout') {
-        document.getElementById('portalLogout').click();
-        return;
-    }
     const currentNavigation = ++navigationVersion;
     document.querySelectorAll('.menu-button').forEach((button) =>
         button.classList.toggle('active', button.dataset.page === pageId));
@@ -428,8 +421,7 @@ async function navigate(pageId) {
     if (pageId === 'registrations') return renderRegistrationAdmin(currentNavigation);
     if (pageId === 'reports') return renderReports(currentNavigation);
     if (pageId === 'accounts') return renderAccountManager(currentNavigation);
-    if (pageId === 'open-sections') return renderOpenSections(false, currentNavigation);
-    if (pageId === 'student-registration') return renderOpenSections(true, currentNavigation);
+    if (pageId === 'open-sections') return renderOpenSections(true, currentNavigation);
     if (pageId === 'my-registrations') return renderMyRegistrations();
     if (pageId === 'student-timetable') return renderStudentTimetable(currentNavigation);
     if (pageId === 'student-results') return renderStudentResults();

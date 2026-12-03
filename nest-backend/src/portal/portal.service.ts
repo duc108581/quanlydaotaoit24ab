@@ -97,7 +97,7 @@ export interface StudentScheduleRow {
 export class PortalService {
   constructor(private readonly database: DatabaseService) {}
 
-  async openSections() {
+  async openSections(user: AuthUser) {
     const rows = await this.database.query<OpenSectionRow>(`
       SELECT cs.id, cs.code, cs.name, c.code AS courseCode,
              c.name AS courseName, c.credits,
@@ -144,8 +144,19 @@ export class PortalService {
         AND LOWER(COALESCE(cs.status, '')) = 'open'
         AND (cs.registration_start IS NULL OR cs.registration_start <= GETDATE())
         AND (cs.registration_end IS NULL OR cs.registration_end >= GETDATE())
+        AND NOT EXISTS (
+          SELECT 1
+          FROM course_registrations registration
+          JOIN students registeredStudent ON registeredStudent.id = registration.student_id
+          WHERE registeredStudent.user_id = @userId
+            AND registration.course_section_id = cs.id
+            AND registration.deleted_at IS NULL
+            AND registration.is_active = 1
+            AND registration.is_active_registration = 1
+            AND registration.status IN ('REGISTERED', 'CONFIRMED')
+        )
       ORDER BY cs.code
-    `);
+    `, { userId: user.id });
     const sections = new Map<string, {
       id: string;
       code: string;
@@ -217,7 +228,7 @@ export class PortalService {
     const student = await this.requireStudent(user);
     const [openSections, registrations, summary, upcomingSchedule] =
       await Promise.all([
-        this.openSections(),
+        this.openSections(user),
         this.registrationRows('r.student_id = @studentId', {
           studentId: student.id,
         }),

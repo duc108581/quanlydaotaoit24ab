@@ -68,16 +68,20 @@ describe('PortalService registration rules', () => {
       roomCode: 'R101',
       roomName: 'Room 101',
     };
-    const { service } = createService([
+    const { service, query } = createService([
       [sectionRow, { ...sectionRow, scheduleId: 'schedule-2', weekday: 3 }],
     ]);
 
-    const sections = await service.openSections();
+    const sections = await service.openSections(student);
 
     expect(sections).toHaveLength(1);
     expect(sections[0].enrolled).toBe(2);
     expect(sections[0].schedules).toHaveLength(2);
     expect(sections[0].lecturers).toHaveLength(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('AND NOT EXISTS'),
+      { userId: student.id },
+    );
   });
 
   it('rejects duplicate registrations before inserting', async () => {
@@ -195,6 +199,7 @@ describe('PortalService registration rules', () => {
     expect(result.currentSemesterCredits).toBe(3);
     expect(result.unreadNotifications).toBe(2);
     expect(query.mock.calls[0][1]).toEqual({ userId: student.id });
+    expect(query.mock.calls[1][1]).toEqual({ userId: student.id });
     expect(query.mock.calls[2][1]).toEqual({ studentId: studentRow.id });
     expect(query.mock.calls[3][1]).toEqual({
       studentId: studentRow.id,

@@ -25,8 +25,8 @@ export class PortalController {
 
   @Get('course-registrations/open-sections')
   @Roles('STUDENT')
-  openSections() {
-    return this.portal.openSections();
+  openSections(@CurrentUser() user: AuthUser) {
+    return this.portal.openSections(user);
   }
 
   @Get('course-registrations/mine')
